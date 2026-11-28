@@ -151,6 +151,12 @@ export async function updateStudentCertificates(studentId: string, certificates:
 
 
 
+interface ParsedStudentCertEntry {
+  studentNumber: string;
+  studentName: string;
+  certs: string[];
+}
+
 /**
  * 파싱된 자격증 데이터 레코드를 DB에 일괄 저장하는 공통 로직
  */
@@ -159,20 +165,17 @@ async function saveParsedCertificatesToDb(
   targetGradYear: number,
   majorName: string,
   className: string,
-  parsedStudents: Record<string, string[]>,
-  grade?: number
+  parsedStudents: ParsedStudentCertEntry[],
+  grade?: number,
+  baseYear?: number
 ) {
   let successCount = 0;
   let skippedCount = 0;
   const errors: string[] = [];
 
-  // 대상 학과 및 학급의 학생들을 DB에서 먼저 조회
-  const cleanMajor = majorName.replace(/과|공업계/g, '').trim();
-  const cleanClass = className.replace(/반|학년/g, '').trim();
-
   const { data: dbStudents, error: dbError } = await supabase
     .from('students')
-    .select('id, student_name, student_number, major, class_info, certificates')
+    .select('id, student_name, student_number, major, class_info, graduation_year, certificates')
     .eq('graduation_year', targetGradYear);
 
   if (dbError) {
@@ -180,22 +183,26 @@ async function saveParsedCertificatesToDb(
   }
 
   // 매칭 로직 실행 및 업데이트 (통합 5단 정밀 매칭)
-  for (const [studentName, certs] of Object.entries(parsedStudents)) {
+  for (const entry of parsedStudents) {
+    const { studentNumber, studentName, certs } = entry;
     const matchRes = matchStudent5Steps(
       {
         grade: grade || null,
         major: majorName,
         classInfo: className,
+        studentNumber: studentNumber || null,
         studentName: studentName
       },
-      dbStudents as any[]
+      dbStudents as any[],
+      baseYear
     );
 
     const matched = matchRes.status === 'matched' ? matchRes.matchedStudent : null;
 
     if (!matched) {
       const gradeStr = grade ? `${grade}학년 ` : '';
-      errors.push(`${studentName} (${gradeStr}${className} - ${matchRes.reason})`);
+      const numStr = studentNumber ? ` ${studentNumber}번` : '';
+      errors.push(`${studentName} (${gradeStr}${className}${numStr} - ${matchRes.reason})`);
       skippedCount++;
       continue;
     }
@@ -267,7 +274,7 @@ function parseNeisCertificates(rawRows: any[][]) {
   }
 
   // 3. 학생별 자격증 정보 수집 (헤더 행 다음부터 시작)
-  const studentCerts: Record<string, string[]> = {};
+  const studentCertMap = new Map<string, ParsedStudentCertEntry>();
   let currentNum = '';
   let currentName = '';
 
@@ -291,18 +298,25 @@ function parseNeisCertificates(rawRows: any[][]) {
     }
 
     if (currentName && certName && certName !== '') {
-      if (!studentCerts[currentName]) {
-        studentCerts[currentName] = [];
+      const entryKey = `${currentNum}__${currentName}`;
+      let entry = studentCertMap.get(entryKey);
+      if (!entry) {
+        entry = {
+          studentNumber: currentNum,
+          studentName: currentName,
+          certs: [],
+        };
+        studentCertMap.set(entryKey, entry);
       }
       
       // 중복 방지하며 자격증 이름 등록
-      if (!studentCerts[currentName].includes(certName)) {
-        studentCerts[currentName].push(certName);
+      if (!entry.certs.includes(certName)) {
+        entry.certs.push(certName);
       }
     }
   }
 
-  return { major, grade, classInfo, studentCerts };
+  return { major, grade, classInfo, studentCerts: Array.from(studentCertMap.values()) };
 }
 
 
@@ -327,7 +341,8 @@ export async function importUploadedCertificates(rawRows: any[][]) {
       major,
       classInfo,
       studentCerts,
-      grade
+      grade,
+      baseYear
     );
 
     await clearCertificateSummariesCache();

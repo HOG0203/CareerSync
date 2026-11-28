@@ -1,3 +1,5 @@
+import { syncSingleEmploymentFieldToHistory } from '@/lib/employment-history'
+
 export const normalizeDate = (dateStr: string | null | undefined): string | null => {
   if (!dateStr || dateStr.trim() === '') return null
   const match = dateStr.trim().match(/^[\d.\-\/]+/)
@@ -87,11 +89,11 @@ export async function updateStudentFieldTrainingRecord(
 
     if (error) return { success: false, error: error.message };
 
-    // 채용전환 상태인 경우 취업처도 동기화
+    // 채용전환 상태인 경우 취업처 및 취업 이력도 동기화
     const effectiveCompany = field === 'latest_training_company' && finalVal ? finalVal : latest.company;
     if ((updateData.hiring_status === '채용전환' || latest.hiring_status === '채용전환') && effectiveCompany) {
-      const { error: syncError } = await supabase.from('student_employments').upsert({ id: studentId, company: effectiveCompany, updated_at: new Date().toISOString() }, { onConflict: 'id' });
-      if (syncError) return { success: false, error: syncError.message };
+      const syncResult = await syncSingleEmploymentFieldToHistory(supabase, studentId, 'company', effectiveCompany);
+      if (!syncResult.success) return { success: false, error: syncResult.error };
     }
 
     return { success: true };
@@ -126,8 +128,8 @@ export async function updateStudentFieldTrainingRecord(
     if (error) return { success: false, error: error.message };
 
     if (isConv && newRecord.company) {
-      const { error: syncError } = await supabase.from('student_employments').upsert({ id: studentId, company: newRecord.company, updated_at: new Date().toISOString() }, { onConflict: 'id' });
-      if (syncError) return { success: false, error: syncError.message };
+      const syncResult = await syncSingleEmploymentFieldToHistory(supabase, studentId, 'company', newRecord.company);
+      if (!syncResult.success) return { success: false, error: syncResult.error };
     }
 
     return { success: true };

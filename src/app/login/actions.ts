@@ -7,6 +7,41 @@ import { supabaseAdmin } from '@/lib/supabase/admin'
 const DOMAIN = 'careersync.local'
 
 /**
+ * Supabase Auth 호출 중 네트워크/SSL 인증서 오류가 발생했는지 판별합니다.
+ */
+function getAuthNetworkErrorMessage(error: unknown): string | null {
+  if (!error || typeof error !== 'object') return null
+
+  const err = error as {
+    name?: string
+    message?: string
+    status?: number
+    cause?: { code?: string }
+  }
+
+  const causeCode = err.cause?.code || ''
+  const message = (err.message || '').toLowerCase()
+  const isCertError =
+    causeCode.includes('CERT') ||
+    causeCode.includes('SSL') ||
+    causeCode.includes('TLS')
+  const isFetchError =
+    err.name === 'AuthRetryableFetchError' ||
+    err.status === 0 ||
+    message.includes('fetch failed')
+
+  if (isCertError) {
+    return `인증 서버 SSL 인증서 검증에 실패했습니다(${causeCode}). 네트워크 프록시 또는 NODE_EXTRA_CA_CERTS 설정을 확인해주세요.`
+  }
+
+  if (isFetchError) {
+    return '인증 서버에 연결할 수 없습니다. 네트워크 연결 또는 로컬 환경 설정을 확인해주세요.'
+  }
+
+  return null
+}
+
+/**
  * 아이디를 기반으로 가상 이메일을 생성합니다.
  * 한글 아이디 지원을 위해 Hex 인코딩을 사용하여 ASCII 안전한 형식을 만듭니다.
  */
@@ -33,13 +68,23 @@ export async function login(formData: FormData) {
     password,
   })
 
+  const initialNetworkError = getAuthNetworkErrorMessage(error)
+  if (initialNetworkError) {
+    return { error: initialNetworkError }
+  }
+
   // 2. 만약 가상 이메일 로그인 실패 시, 커스텀 이메일 사용자의 경우 profiles 테이블 폴백 처리
   if (error) {
-    const { data: profile } = await supabaseAdmin
+    const { data: profile, error: profileFetchError } = await supabaseAdmin
       .from('profiles')
       .select('email')
       .eq('username', username)
       .maybeSingle()
+
+    const profileNetworkError = getAuthNetworkErrorMessage(profileFetchError)
+    if (profileNetworkError) {
+      return { error: profileNetworkError }
+    }
 
     if (profile?.email && profile.email !== virtualEmail) {
       const fallbackResult = await supabase.auth.signInWithPassword({
@@ -51,6 +96,10 @@ export async function login(formData: FormData) {
   }
 
   if (error) {
+    const networkError = getAuthNetworkErrorMessage(error)
+    if (networkError) {
+      return { error: networkError }
+    }
     return { error: '아이디 또는 비밀번호가 잘못되었습니다.' }
   }
 
@@ -367,6 +416,11 @@ export async function studentLogin(formData: FormData) {
     password: formatStudentAuthPassword(password),
   })
 
+  const initialStudentNetworkError = getAuthNetworkErrorMessage(signInErr)
+  if (initialStudentNetworkError) {
+    return { error: initialStudentNetworkError }
+  }
+
   if (signInErr) {
     // 이전 생성 계정 하위 호환 fallback
     const fallbackRes = await supabase.auth.signInWithPassword({
@@ -377,6 +431,10 @@ export async function studentLogin(formData: FormData) {
   }
 
   if (signInErr) {
+    const networkError = getAuthNetworkErrorMessage(signInErr)
+    if (networkError) {
+      return { error: networkError }
+    }
     return { error: '비밀번호가 일치하지 않습니다. (최초 비밀번호는 학생 휴대폰 번호 뒷 4자리입니다.)' }
   }
 

@@ -60,7 +60,13 @@ async function StudentsPageContent({
   }
 
   // 2. 해당 학년/졸업연도 학생 데이터 패칭
-  const rawStudentData = await getCachedFilteredStudentData(selectedYear, ay);
+  const teacherFilters = userProfile.role === 'teacher'
+    ? {
+        major: userProfile.assigned_major || undefined,
+        classInfo: userProfile.assigned_class || undefined,
+      }
+    : undefined;
+  const rawStudentData = await getCachedFilteredStudentData(selectedYear, ay, teacherFilters);
 
   const isAdmin = userProfile.role === 'admin';
   const isTeacher = userProfile.role === 'teacher';

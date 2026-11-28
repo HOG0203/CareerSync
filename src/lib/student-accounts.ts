@@ -21,13 +21,59 @@ export interface StudentAccountMeta {
 
 const STUDENT_ACCOUNTS_KEY = 'student_accounts_store';
 
+function isMissingStudentAccountsTableError(error: any): boolean {
+  if (!error) return false;
+  const code = String(error.code || '');
+  const msg = String(error.message || '').toLowerCase();
+  return (
+    code === '42P01' ||
+    code === 'PGRST205' ||
+    (msg.includes('student_accounts') &&
+      (msg.includes('does not exist') || msg.includes('could not find')))
+  );
+}
+
+function mapAccountRowToMeta(row: any): StudentAccountMeta {
+  return {
+    student_id: row.student_id,
+    auth_user_id: row.auth_user_id || undefined,
+    is_custom_password: Boolean(row.is_custom_password),
+    password_changed_at: row.password_changed_at ?? null,
+    last_login_at: row.last_login_at ?? null,
+    login_count: Number(row.login_count || 0),
+    last_reset_at: row.last_reset_at ?? null,
+    last_reset_by: row.last_reset_by ?? null,
+  };
+}
+
 /**
- * 전체 학생 계정 메타데이터 맵 조회 (캐싱 적용)
+ * 전체 학생 계정 메타데이터 맵 조회 (정규화 테이블 우선, 테이블 미존재 시 system_settings 폴백)
  */
 export const getCachedStudentAccountsStore = unstable_cache(
   async (): Promise<Record<string, StudentAccountMeta>> => {
     try {
       const supabase = createAdminClient();
+      const { data: rows, error: tableErr } = await supabase
+        .from('student_accounts')
+        .select('student_id, auth_user_id, is_custom_password, password_changed_at, last_login_at, login_count, last_reset_at, last_reset_by')
+        .range(0, 5000);
+
+      if (!tableErr && Array.isArray(rows)) {
+        const map: Record<string, StudentAccountMeta> = {};
+        for (const row of rows) {
+          if (row?.student_id) {
+            map[row.student_id] = mapAccountRowToMeta(row);
+          }
+        }
+        return map;
+      }
+
+      if (tableErr && !isMissingStudentAccountsTableError(tableErr)) {
+        console.error('Error fetching student_accounts table:', tableErr);
+        return {};
+      }
+
+      // 테이블 미생성 과도기 폴백
       const { data, error } = await supabase
         .from('system_settings')
         .select('value')
@@ -49,21 +95,39 @@ export const getCachedStudentAccountsStore = unstable_cache(
 );
 
 /**
- * 특정 학생의 계정 메타데이터 조회
+ * 특정 학생의 계정 메타데이터 조회 (단건 직접 조회로 최신 상태 보장)
  */
 export async function getStudentAccountMeta(studentId: string): Promise<StudentAccountMeta | null> {
+  try {
+    const supabase = createAdminClient();
+    const { data, error } = await supabase
+      .from('student_accounts')
+      .select('student_id, auth_user_id, is_custom_password, password_changed_at, last_login_at, login_count, last_reset_at, last_reset_by')
+      .eq('student_id', studentId)
+      .maybeSingle();
+
+    if (!error) {
+      return data ? mapAccountRowToMeta(data) : null;
+    }
+
+    if (!isMissingStudentAccountsTableError(error)) {
+      console.error('Error fetching student_accounts row:', error);
+      return null;
+    }
+  } catch (e) {
+    console.error('Error in getStudentAccountMeta:', e);
+  }
+
   const store = await getCachedStudentAccountsStore();
   return store[studentId] || null;
 }
 
 /**
- * 학생 계정 메타데이터 저장/업데이트
+ * 학생 계정 메타데이터 저장/업데이트 (행 단위 원자적 Upsert로 동시성 유실 방지)
  */
 export async function saveStudentAccountMeta(studentId: string, metaPatch: Partial<StudentAccountMeta>) {
   const supabase = createAdminClient();
-  const store = await getCachedStudentAccountsStore();
-
-  const current = store[studentId] || {
+  const current = (await getStudentAccountMeta(studentId)) || {
     student_id: studentId,
     is_custom_password: false,
     login_count: 0,
@@ -75,15 +139,37 @@ export async function saveStudentAccountMeta(studentId: string, metaPatch: Parti
     student_id: studentId,
   };
 
-  store[studentId] = updated;
+  const { error: upsertErr } = await supabase
+    .from('student_accounts')
+    .upsert(
+      {
+        student_id: studentId,
+        auth_user_id: updated.auth_user_id ?? null,
+        is_custom_password: Boolean(updated.is_custom_password),
+        password_changed_at: updated.password_changed_at ?? null,
+        last_login_at: updated.last_login_at ?? null,
+        login_count: Number(updated.login_count || 0),
+        last_reset_at: updated.last_reset_at ?? null,
+        last_reset_by: updated.last_reset_by ?? null,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'student_id' }
+    );
 
-  await supabase
-    .from('system_settings')
-    .upsert({
-      key: STUDENT_ACCOUNTS_KEY,
-      value: store,
-      updated_at: new Date().toISOString(),
-    });
+  if (upsertErr) {
+    if (isMissingStudentAccountsTableError(upsertErr)) {
+      // 테이블 미생성 과도기 폴백
+      const store = await getCachedStudentAccountsStore();
+      store[studentId] = updated;
+      await supabase.from('system_settings').upsert({
+        key: STUDENT_ACCOUNTS_KEY,
+        value: store,
+        updated_at: new Date().toISOString(),
+      });
+    } else {
+      console.error('Failed to upsert student_accounts:', upsertErr);
+    }
+  }
 
   revalidateTag('student-accounts');
   return updated;
@@ -167,10 +253,12 @@ export async function resetStudentPasswordAction(studentId: string) {
       return { success: false, error: '학생 정보를 찾을 수 없습니다.' };
     }
 
+    const settings = await (await import('@/app/(dashboard)/admin/settings/actions')).getSystemSettings();
+    const baseYear = settings.baseYear || 2026;
+
     // 담임교사인 경우 본인 담당 학년/학과/학반 학생인지 철저히 검증 (RBAC)
     if (currentUser.role === 'teacher') {
-      const settings = await (await import('@/app/(dashboard)/admin/settings/actions')).getSystemSettings();
-      const currentGrade = Math.max(1, Math.min(3, (settings.baseYear || 2026) + 4 - (student.graduation_year || (settings.baseYear + 1))));
+      const currentGrade = Math.max(1, Math.min(3, baseYear + 4 - (student.graduation_year || (baseYear + 1))));
       
       const isGradeMatch = !currentUser.assigned_grade || currentUser.assigned_grade === currentGrade;
       const isMajorMatch = !currentUser.assigned_major || currentUser.assigned_major === student.major;
@@ -254,7 +342,7 @@ export async function resetStudentPasswordAction(studentId: string) {
           role: 'student',
           assigned_major: student.major,
           assigned_class: student.class_info,
-          assigned_grade: student.graduation_year ? (2026 + 4 - student.graduation_year) : null,
+          assigned_grade: student.graduation_year ? (baseYear + 4 - student.graduation_year) : null,
         }, { onConflict: 'id' }),
         saveStudentAccountMeta(studentId, {
           auth_user_id: authUserId,

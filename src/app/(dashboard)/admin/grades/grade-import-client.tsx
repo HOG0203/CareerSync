@@ -646,7 +646,7 @@ export function GradeImportClient({ onSuccess }: { onSuccess?: () => void }) {
             return { major: parts[0], classInfo: parts[1], number: parts[2], name: parts[3], currentGrade: parseInt(parts[4]) };
           });
 
-        const matchResult = await matchStudents(uniqueKeys, 2026);
+        const matchResult = await matchStudents(uniqueKeys);
         const newMatchMap = matchResult.matchMap || {};
         setStudentMatchMap(newMatchMap);
         setGradeStudents(matchResult.gradeStudents || []);

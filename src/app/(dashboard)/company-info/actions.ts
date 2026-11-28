@@ -258,6 +258,12 @@ export async function upsertCompany(companyData: CompanyData, originalName?: str
       .update({ company: trimmedNewName })
       .eq('company', cleanOriginalName);
 
+    // student_employment_histories 업데이트 (정규화 다중 이력 테이블)
+    await supabase
+      .from('student_employment_histories')
+      .update({ company: trimmedNewName, updated_at: new Date().toISOString() })
+      .eq('company', cleanOriginalName);
+
     // field_training_records 업데이트
     await supabase
       .from('field_training_records')

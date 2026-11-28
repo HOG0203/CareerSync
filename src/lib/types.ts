@@ -41,6 +41,7 @@ export type StudentEmploymentData = {
   admission_rank_percentile?: number | string;
   admission_type?: string;
   training_records?: FieldTrainingRecord[];
+  employment_histories?: any[];
   is_extra_emp?: boolean;
   original_student_id?: string;
   employment_order?: number;
@@ -59,6 +60,17 @@ export type FieldTrainingRecord = {
   return_reason?: string;
   updated_at?: string;
 };
+
+export const BUSINESS_TYPE_OPTIONS = [
+  { label: '취업', value: '취업' },
+  { label: '채용진행중', value: '채용진행중' },
+  { label: '현장실습중', value: '현장실습중' },
+  { label: '도제OJT', value: '도제OJT' },
+  { label: '퇴사/포기', value: '퇴사/포기' },
+  { label: '미취업', value: '미취업' },
+  { label: '제외인정자', value: '제외인정자' },
+  { label: '기타', value: '기타' },
+] as const;
 
 export const MAJOR_SORT_ORDER = [
   '자동화기계과',

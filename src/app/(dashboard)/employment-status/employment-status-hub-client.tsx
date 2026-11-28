@@ -27,6 +27,7 @@ import {
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { StudentEmploymentData } from '@/lib/data';
+import { BUSINESS_TYPE_OPTIONS } from '@/lib/types';
 import { EmploymentStatusGrid, CustomRule } from './employment-status-grid';
 import { CustomCombinationModal } from './custom-combination-modal';
 import { getMajorOrderIndex } from '@/lib/student-utils';
@@ -215,12 +216,7 @@ export function EmploymentStatusHubClient({
     }
     return [
       { label: '전체 취업현황', value: 'all' },
-      { label: '취업', value: '취업' },
-      { label: '채용진행중', value: '채용진행중' },
-      { label: '현장실습중', value: '현장실습중' },
-      { label: '도제OJT', value: '도제OJT' },
-      { label: '미취업', value: '미취업' },
-      { label: '제외인정자', value: '제외인정자' },
+      ...BUSINESS_TYPE_OPTIONS.map((opt) => ({ label: opt.label, value: opt.value })),
     ];
   }, [isLowerGrade]);
 

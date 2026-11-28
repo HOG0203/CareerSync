@@ -27,9 +27,10 @@ export type ParsedGradeData = {
  */
 export async function matchStudents(
   studentKeys: { name: string; number: string; major?: string; classInfo?: string; currentGrade: number }[], 
-  academicYear: number
+  academicYear?: number
 ) {
   const supabase = await createClient()
+  const resolvedYear = academicYear ?? (await (await import('@/app/(dashboard)/admin/settings/actions')).getSystemSettings()).baseYear;
   const matchMap: Record<string, { id: string; major: string; classInfo: string }> = {};
   const allGradeStudents: { id: string; name: string; number: string; major: string; classInfo: string; currentGrade: number }[] = [];
 
@@ -44,12 +45,12 @@ export async function matchStudents(
 
   for (const gradeStr of Object.keys(keysByGrade)) {
     const currentGrade = parseInt(gradeStr);
-    const gradYear = academicYear + (4 - currentGrade);
+    const gradYear = resolvedYear + (4 - currentGrade);
 
     // 해당 학년 전체 학생 명단 확보
     const { data: allStudents, error } = await supabase
       .from('students')
-      .select('id, student_name, student_number, major, class_info')
+      .select('id, student_name, student_number, major, class_info, graduation_year')
       .eq('graduation_year', gradYear)
       .order('major', { ascending: true })
       .order('class_info', { ascending: true })
@@ -81,7 +82,7 @@ export async function matchStudents(
           studentName: targetName
         },
         allStudents as any[],
-        academicYear
+        resolvedYear
       );
 
       const matched = matchRes.status === 'matched' ? matchRes.matchedStudent : null;
@@ -218,14 +219,16 @@ export async function uploadStudentScores(
 
     // 감사 로그 기록 (STUDENT_BULK_UPDATE)
     try {
+      const uniqueStudentCount = new Set(finalScores.map(s => s.student_id)).size;
       const { logAuditAction } = await import('@/lib/audit-logger');
       await logAuditAction({
         action_type: 'STUDENT_BULK_UPDATE',
-        target_name: `[성적 일괄 등록] ${academicYear}학년도 성적 (${finalScores.length}건 반영${results.notMatched.length > 0 ? `, ${results.notMatched.length}명 미매칭 보류` : ''})`,
+        target_name: `[성적 일괄 등록] ${academicYear}학년도 성적 (${uniqueStudentCount}명 / ${finalScores.length}건 반영${results.notMatched.length > 0 ? `, ${results.notMatched.length}명 미매칭 보류` : ''})`,
         details: {
           academicYear,
           totalRecords: finalScores.length,
-          uniqueStudents: deleteTargets.size,
+          uniqueStudents: uniqueStudentCount,
+          targetSemesterCount: deleteTargets.size,
           skippedCount: results.notMatched.length,
           skippedStudents: results.notMatched,
           failedRecords: results.failed

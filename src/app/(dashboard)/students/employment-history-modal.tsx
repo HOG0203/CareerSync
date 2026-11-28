@@ -29,6 +29,7 @@ import {
   getMasterCompaniesList,
   EmploymentHistoryItem 
 } from '@/app/students/actions';
+import { BUSINESS_TYPE_OPTIONS } from '@/lib/types';
 
 interface EmploymentHistoryModalProps {
   isOpen: boolean;
@@ -38,14 +39,6 @@ interface EmploymentHistoryModalProps {
   masterCompanies?: any[];
   onSaved?: (studentId: string, updatedRecords: EmploymentHistoryItem[], primaryRecord: EmploymentHistoryItem | null) => void;
 }
-
-const BUSINESS_TYPE_OPTIONS = [
-  { label: '채용진행중', value: '채용진행중' },
-  { label: '취업 (확정)', value: '취업' },
-  { label: '퇴사/포기', value: '퇴사/포기' },
-  { label: '제외인정자', value: '제외인정자' },
-  { label: '기타', value: '기타' },
-];
 
 const COMPANY_TYPE_OPTIONS = [
   { label: '미지정', value: '미지정' },
@@ -106,9 +99,18 @@ export function EmploymentHistoryModal({
       return;
     }
 
-    // 1. student 객체(또는 remarks)로부터 로컬 1차 파싱
+    // 1. student.employment_histories(정규화) -> student.remarks(레거시 JSON) 순으로 로컬 1차 파싱
     let initialList: EmploymentHistoryItem[] = [];
-    if (student.remarks && typeof student.remarks === 'string' && student.remarks.trim().startsWith('[')) {
+    if (Array.isArray(student.employment_histories) && student.employment_histories.length > 0) {
+      initialList = student.employment_histories.map((item: any, idx: number) => ({
+        id: item.id,
+        order: item.order || item.employment_order || idx + 1,
+        company: item.company || '',
+        company_type: item.company_type || '미지정',
+        business_type: item.business_type || '채용진행중',
+        is_primary: Boolean(item.is_primary),
+      }));
+    } else if (student.remarks && typeof student.remarks === 'string' && student.remarks.trim().startsWith('[')) {
       try {
         const parsed = JSON.parse(student.remarks);
         if (Array.isArray(parsed) && parsed.length > 0) {

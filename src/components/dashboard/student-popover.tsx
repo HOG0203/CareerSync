@@ -33,6 +33,7 @@ import {
 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { getStudentScoresById, getStudentRankSummary, updateStudentField, EmploymentHistoryItem } from '@/app/students/actions';
+import { BUSINESS_TYPE_OPTIONS } from '@/lib/types';
 import { Button } from '@/components/ui/button';
 import { CounselingModal } from '@/app/(dashboard)/class-management/counseling-modal';
 import { FieldTrainingModal } from '@/app/(dashboard)/students/field-training-modal';
@@ -114,6 +115,9 @@ export function StudentPopover({
   const [isCompanySaving, setIsCompanySaving] = React.useState(false);
 
   const [currentRemarks, setCurrentRemarks] = React.useState(student.remarks || '');
+  const [currentEmploymentHistories, setCurrentEmploymentHistories] = React.useState<EmploymentHistoryItem[]>(
+    Array.isArray(student.employment_histories) ? student.employment_histories : []
+  );
   const [isEmploymentHistoryModalOpen, setIsEmploymentHistoryModalOpen] = React.useState(false);
 
   const [currentTrainingRecords, setCurrentTrainingRecords] = React.useState<any[]>(student.training_records || []);
@@ -128,6 +132,7 @@ export function StudentPopover({
     setCurrentCareerCourse(student.career_course || '');
     setCurrentCompany(student.company || '');
     setCurrentRemarks(student.remarks || '');
+    setCurrentEmploymentHistories(Array.isArray(student.employment_histories) ? student.employment_histories : []);
     setCurrentTrainingRecords(student.training_records || []);
   }, [
     student.employment_status,
@@ -139,11 +144,15 @@ export function StudentPopover({
     student.career_course,
     student.company,
     student.remarks,
+    student.employment_histories,
     student.training_records,
   ]);
 
-  // 다중 취업 이력(JSON) 파싱
+  // 다중 취업 이력 파싱 (정규화 배열 우선, 없으면 레거시 remarks JSON 폴백)
   const parsedEmploymentHistory = React.useMemo<EmploymentHistoryItem[] | null>(() => {
+    if (Array.isArray(currentEmploymentHistories) && currentEmploymentHistories.length > 0) {
+      return currentEmploymentHistories;
+    }
     if (!currentRemarks || typeof currentRemarks !== 'string' || !currentRemarks.trim().startsWith('[')) {
       return null;
     }
@@ -156,29 +165,77 @@ export function StudentPopover({
       return null;
     }
     return null;
-  }, [currentRemarks]);
+  }, [currentEmploymentHistories, currentRemarks]);
+
+  const primaryHistoryOrder = React.useMemo(() => {
+    if (!parsedEmploymentHistory || parsedEmploymentHistory.length <= 1) return null;
+    const primary = parsedEmploymentHistory.find((r) => r.is_primary) || parsedEmploymentHistory[parsedEmploymentHistory.length - 1];
+    return primary?.order || null;
+  }, [parsedEmploymentHistory]);
+
+  const applySyncedEmploymentResult = (res: {
+    employmentHistories?: EmploymentHistoryItem[];
+    primaryEmployment?: EmploymentHistoryItem | null;
+  }) => {
+    if (!res.employmentHistories) return;
+    setCurrentEmploymentHistories(res.employmentHistories);
+    student.employment_histories = res.employmentHistories;
+    const primary = res.primaryEmployment ?? null;
+    if (primary) {
+      setCurrentCompany(primary.company || '');
+      setCurrentCompanyType(primary.company_type && primary.company_type !== '미지정' ? primary.company_type : '');
+      setCurrentBusinessType(primary.business_type || '');
+      student.company = primary.company || '';
+      student.company_type = primary.company_type && primary.company_type !== '미지정' ? primary.company_type : '';
+      student.business_type = primary.business_type || '';
+    } else if (res.employmentHistories.length === 0) {
+      setCurrentCompany('');
+      setCurrentCompanyType('');
+      setCurrentBusinessType('미취업');
+      student.company = '';
+      student.company_type = '';
+      student.business_type = '미취업';
+    }
+    onStudentUpdate?.({
+      ...student,
+      employment_histories: res.employmentHistories,
+      company: student.company,
+      company_type: student.company_type,
+      business_type: student.business_type,
+    });
+  };
 
   const handleEmploymentHistorySaved = (
     studentId: string, 
     updatedRecords: EmploymentHistoryItem[], 
     primaryRecord: EmploymentHistoryItem | null
   ) => {
-    const newRemarks = updatedRecords.length > 0 ? JSON.stringify(updatedRecords) : '';
-    setCurrentRemarks(newRemarks);
+    setCurrentEmploymentHistories(updatedRecords);
+    student.employment_histories = updatedRecords;
+    const nextRemarks = currentRemarks && !currentRemarks.trim().startsWith('[') ? currentRemarks : '';
+    setCurrentRemarks(nextRemarks);
     if (primaryRecord) {
+      const nextCompanyType = primaryRecord.company_type && primaryRecord.company_type !== '미지정' ? primaryRecord.company_type : '';
       setCurrentCompany(primaryRecord.company || '');
-      setCurrentCompanyType(primaryRecord.company_type || '');
+      setCurrentCompanyType(nextCompanyType);
       setCurrentBusinessType(primaryRecord.business_type || '');
+      student.company = primaryRecord.company || '';
+      student.company_type = nextCompanyType;
+      student.business_type = primaryRecord.business_type || '';
     } else {
       setCurrentCompany('');
       setCurrentCompanyType('');
       setCurrentBusinessType('미취업');
+      student.company = '';
+      student.company_type = '';
+      student.business_type = '미취업';
     }
     const updatedStudent = {
       ...student,
-      remarks: newRemarks,
+      employment_histories: updatedRecords,
+      remarks: nextRemarks,
       company: primaryRecord ? primaryRecord.company : '',
-      company_type: primaryRecord ? primaryRecord.company_type : '',
+      company_type: primaryRecord && primaryRecord.company_type !== '미지정' ? primaryRecord.company_type : '',
       business_type: primaryRecord ? primaryRecord.business_type : '미취업',
     };
     onStudentUpdate?.(updatedStudent);
@@ -244,6 +301,7 @@ export function StudentPopover({
           student.company_type = prev;
           onStudentUpdate?.({ ...student, company_type: prev });
         } else {
+          if (res) applySyncedEmploymentResult(res);
           router.refresh();
         }
       } catch (err) {
@@ -269,6 +327,7 @@ export function StudentPopover({
           student.business_type = prev;
           onStudentUpdate?.({ ...student, business_type: prev });
         } else {
+          if (res) applySyncedEmploymentResult(res);
           router.refresh();
         }
       } catch (err) {
@@ -396,6 +455,7 @@ export function StudentPopover({
           student.company = prev;
           onStudentUpdate?.({ ...student, company: prev });
         } else {
+          if (res) applySyncedEmploymentResult(res);
           router.refresh();
         }
       } catch (err) {
@@ -660,6 +720,7 @@ export function StudentPopover({
                     "text-[9px] font-black rounded-full py-0.5 pl-2 pr-4 cursor-pointer appearance-none outline-none border transition-colors shadow-2xs",
                     currentBusinessType === '취업' ? "bg-emerald-100 text-emerald-700 border-emerald-300 hover:bg-emerald-200" : 
                     currentBusinessType === '미취업' ? "bg-rose-100 text-rose-700 border-rose-300 hover:bg-rose-200" :
+                    currentBusinessType === '퇴사/포기' ? "bg-rose-50 text-rose-600 border-rose-200 hover:bg-rose-100" :
                     currentBusinessType === '채용진행중' ? "bg-amber-100 text-amber-700 border-amber-300 hover:bg-amber-200" :
                     currentBusinessType === '현장실습중' ? "bg-blue-100 text-blue-700 border-blue-300 hover:bg-blue-200" :
                     currentBusinessType === '도제OJT' ? "bg-emerald-50 text-emerald-600 border-emerald-200 hover:bg-emerald-100" :
@@ -668,9 +729,9 @@ export function StudentPopover({
                   )}
                 >
                   <option value="">현황: (미결정)</option>
-                  {['취업', '미취업', '제외인정자', '채용진행중', '현장실습중', '도제OJT'].map((opt) => (
-                    <option key={opt} value={opt}>
-                      현황: {opt}
+                  {BUSINESS_TYPE_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      현황: {opt.label}
                     </option>
                   ))}
                 </select>
@@ -681,6 +742,7 @@ export function StudentPopover({
                 "text-[9px] px-2 py-0.5 rounded-full font-black",
                 (currentBusinessType || student.business_type) === '취업' ? "bg-emerald-100 text-emerald-700" : 
                 (currentBusinessType || student.business_type) === '미취업' ? "bg-rose-100 text-rose-700" :
+                (currentBusinessType || student.business_type) === '퇴사/포기' ? "bg-rose-50 text-rose-600" :
                 (currentBusinessType || student.business_type) === '채용진행중' ? "bg-amber-100 text-amber-700" :
                 (currentBusinessType || student.business_type) === '현장실습중' ? "bg-blue-100 text-blue-700" :
                 (currentBusinessType || student.business_type) === '도제OJT' ? "bg-emerald-50 text-emerald-600" :
@@ -838,7 +900,14 @@ export function StudentPopover({
               </div>
               <div className="pt-1 border-t border-slate-200 mt-1">
                 <div className="flex items-center justify-between mb-1">
-                  <p className="text-[9px] text-slate-400 font-bold uppercase">취업처 (회사명)</p>
+                  <div className="flex items-center gap-1.5">
+                    <p className="text-[9px] text-slate-400 font-bold uppercase">취업처 (회사명)</p>
+                    {primaryHistoryOrder && (
+                      <span className="text-[9px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-1 py-0.2 rounded">
+                        대표({primaryHistoryOrder}차)
+                      </span>
+                    )}
+                  </div>
                   <div className="flex items-center gap-1.5">
                     {userProfile?.role === 'admin' && (
                       <button
@@ -1404,7 +1473,7 @@ export function StudentPopover({
       <EmploymentHistoryModal
         isOpen={isEmploymentHistoryModalOpen}
         onClose={() => setIsEmploymentHistoryModalOpen(false)}
-        student={{ ...student, remarks: currentRemarks, company: currentCompany, company_type: currentCompanyType, business_type: currentBusinessType }}
+        student={{ ...student, employment_histories: currentEmploymentHistories, remarks: currentRemarks, company: currentCompany, company_type: currentCompanyType, business_type: currentBusinessType }}
         isAdmin={userProfile?.role === 'admin'}
         onSaved={handleEmploymentHistorySaved}
       />

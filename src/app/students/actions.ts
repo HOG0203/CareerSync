@@ -8,6 +8,12 @@ import { saveInOrder } from '@/lib/bulk-save'
 import { STUDENT_FIELDS as BASIC_INFO_FIELDS, TRAINING_FIELDS as FIELD_TRAINING_EDITABLE_FIELDS } from '@/lib/access-policy'
 
 import { normalizeDate, updateStudentFieldTrainingRecord } from '@/lib/student-training'
+import {
+  EmploymentHistoryItem as NormalizedEmploymentHistoryItem,
+  fetchStudentEmploymentHistories,
+  replaceStudentEmploymentHistories,
+  syncSingleEmploymentFieldToHistory,
+} from '@/lib/employment-history'
 
 /**
  * 학적 이력 동기화
@@ -788,7 +794,12 @@ export async function uploadBasicStudentsCSV(csvData: string) {
 
 
 
-export async function updateStudentField(id: string, field: string, value: any) {
+export async function updateStudentField(id: string, field: string, value: any): Promise<{
+  success: boolean;
+  error?: string;
+  employmentHistories?: NormalizedEmploymentHistoryItem[];
+  primaryEmployment?: NormalizedEmploymentHistoryItem | null;
+}> {
   try {
     const accessError = await authorizeStudentUpdates([{ id, field }]);
     if (accessError) return { success: false, error: accessError };
@@ -863,12 +874,24 @@ export async function updateStudentField(id: string, field: string, value: any) 
   const oldValue = oldRecord ? (oldRecord as any)[field] : null;
   const studentLabel = studentInfo ? `${studentInfo.student_name} (${studentInfo.class_info ? `${studentInfo.class_info}반 ` : ''}${studentInfo.student_number ? `${studentInfo.student_number}번` : ''})` : `학생 (ID: ${id})`;
 
-  const payload = { [field]: finalValue, updated_at: new Date().toISOString() };
-  const query = isBasicField
-    ? supabase.from(targetTable).update(payload).eq('id', id)
-    : supabase.from(targetTable).upsert({ id, ...payload }, { onConflict: 'id' });
-  const { data: saved, error } = await query.select('id').maybeSingle();
-  if (error || !saved) return { success: false, error: error?.message || '저장 권한이 없거나 학생을 찾을 수 없습니다.' };
+  let syncRecords: NormalizedEmploymentHistoryItem[] | undefined = undefined;
+  let syncPrimary: NormalizedEmploymentHistoryItem | null | undefined = undefined;
+
+  if (!isBasicField && (field === 'company' || field === 'company_type' || field === 'business_type')) {
+    const syncRes = await syncSingleEmploymentFieldToHistory(supabase, id, field, finalValue);
+    if (!syncRes.success) {
+      return { success: false, error: syncRes.error || '취업 이력 동기화에 실패했습니다.' };
+    }
+    syncRecords = syncRes.records;
+    syncPrimary = syncRes.primary;
+  } else {
+    const payload = { [field]: finalValue, updated_at: new Date().toISOString() };
+    const query = isBasicField
+      ? supabase.from(targetTable).update(payload).eq('id', id)
+      : supabase.from(targetTable).upsert({ id, ...payload }, { onConflict: 'id' });
+    const { data: saved, error } = await query.select('id').maybeSingle();
+    if (error || !saved) return { success: false, error: error?.message || '저장 권한이 없거나 학생을 찾을 수 없습니다.' };
+  }
   
   if (['major', 'class_info', 'student_number', 'graduation_year'].includes(field)) {
     const { data: student } = await supabase.from('students').select('*').eq('id', id).single();
@@ -927,7 +950,11 @@ export async function updateStudentField(id: string, field: string, value: any) 
     const { clearCertificationSummaryCache } = await import('@/app/(dashboard)/admin/certification/actions');
     await clearCertificationSummaryCache();
   } catch (e) {}
-  return { success: true };
+  return {
+    success: true,
+    employmentHistories: syncRecords,
+    primaryEmployment: syncPrimary,
+  };
 } catch (err: any) {
   console.error('updateStudentField 서버 처리 에러:', err);
   return { success: false, error: err?.message || '학생 정보 저장 중 서버 오류가 발생했습니다.' };
@@ -1075,7 +1102,9 @@ export async function upsertFieldTrainingRecord(record: any) {
   }
   const { data: upserted, error } = await supabase.from('field_training_records').upsert({ ...(id ? { id } : {}), ...sanitized, updated_at: new Date().toISOString() }).select().single()
   if (error) return { error: error.message }
-  if (dbHiringStatus === '채용전환') await supabase.from('student_employments').upsert({ id: data.student_id, company: data.company, updated_at: new Date().toISOString() }, { onConflict: 'id' })
+  if (dbHiringStatus === '채용전환' && data.company) {
+    await syncSingleEmploymentFieldToHistory(supabase, data.student_id, 'company', data.company)
+  }
   revalidateTag('students');
   revalidatePath('/field-training');
   revalidatePath('/employment-status');
@@ -1125,53 +1154,14 @@ export async function getStudentFieldTrainings(studentId: string) {
   return data || [];
 }
 
-export interface EmploymentHistoryItem {
-  order: number;
-  company: string;
-  company_type: string;
-  business_type: string;
-  is_primary?: boolean;
-}
+export type EmploymentHistoryItem = NormalizedEmploymentHistoryItem;
 
 /**
  * 특정 학생의 다중 취업 이력 목록을 조회합니다.
  */
 export async function getStudentEmploymentHistory(studentId: string): Promise<EmploymentHistoryItem[]> {
   const supabase = createAdminClient();
-  const { data, error } = await supabase
-    .from('student_employments')
-    .select('company, company_type, business_type, remarks')
-    .eq('id', studentId)
-    .single();
-
-  if (error || !data) return [];
-
-  if (data.remarks && typeof data.remarks === 'string' && data.remarks.trim().startsWith('[')) {
-    try {
-      const parsed = JSON.parse(data.remarks);
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        return parsed.map((item: any, idx: number) => ({
-          order: item.order || idx + 1,
-          company: item.company || '',
-          company_type: item.company_type || '미지정',
-          business_type: item.business_type || '채용진행중',
-          is_primary: Boolean(item.is_primary),
-        }));
-      }
-    } catch (e) {}
-  }
-
-  if (data.company && data.company.trim() !== '') {
-    return [{
-      order: 1,
-      company: data.company,
-      company_type: data.company_type || '미지정',
-      business_type: (data.business_type && data.business_type !== '미취업') ? data.business_type : '채용진행중',
-      is_primary: true
-    }];
-  }
-
-  return [];
+  return await fetchStudentEmploymentHistories(supabase, studentId);
 }
 
 /**
@@ -1187,40 +1177,15 @@ export async function saveStudentEmploymentHistory(
   }
 
   const supabase = createAdminClient();
+  const replaceResult = await replaceStudentEmploymentHistories(supabase, studentId, records);
 
-  // 유효한 기업명이 입력된 레코드만 필터링
-  const validRecords = records.filter(r => r && (r.company || '').trim() !== '');
-
-  // 대표 취업처 결정: is_primary 우선, 없으면 '취업' 상태인 마지막 레코드, 없으면 마지막 레코드
-  const primaryRecord = validRecords.find(r => r.is_primary) 
-    || [...validRecords].reverse().find(r => r.business_type === '취업') 
-    || validRecords[validRecords.length - 1];
-
-  const remarksJson = validRecords.length > 0 ? JSON.stringify(validRecords) : null;
-
-  const updatePayload: Record<string, any> = {
-    updated_at: new Date().toISOString(),
-    remarks: remarksJson
-  };
-
-  if (primaryRecord) {
-    updatePayload.company = primaryRecord.company;
-    updatePayload.company_type = primaryRecord.company_type || null;
-    updatePayload.business_type = primaryRecord.business_type || '채용진행중';
-  } else {
-    updatePayload.company = null;
-    updatePayload.company_type = null;
-    updatePayload.business_type = '미취업';
+  if (!replaceResult.success) {
+    console.error('Failed to save student employment history:', replaceResult.error);
+    return { success: false, error: replaceResult.error || '취업 이력 저장에 실패했습니다.' };
   }
 
-  const { error } = await supabase
-    .from('student_employments')
-    .upsert({ id: studentId, ...updatePayload }, { onConflict: 'id' });
-
-  if (error) {
-    console.error('Failed to save student employment history:', error);
-    return { success: false, error: error.message };
-  }
+  const validRecords = replaceResult.records;
+  const primaryRecord = replaceResult.primary;
 
   // 감사 로그 기록 (비동기)
   void (async () => {

@@ -4,6 +4,11 @@ import { unstable_cache, revalidateTag, revalidatePath } from 'next/cache';
 import { createAdminClient } from '@/lib/supabase/server';
 import { getFilteredStudentData, getCurrentUserProfile } from '@/lib/data';
 import { logAuditAction } from './audit-logger';
+import {
+  isMissingEmploymentHistoryTableError,
+  parseLegacyEmploymentHistory,
+  replaceStudentEmploymentHistories,
+} from './employment-history';
 import ExcelJS from 'exceljs';
 
 export interface AcademicSnapshotItem {
@@ -38,10 +43,13 @@ async function getFullStudentSnapshotDataForGrade(graduationYear: string, baseYe
 
   const studentIds = students.map(s => s.id).filter(Boolean);
 
-  // 2. 관련된 6개 테이블 전수 병렬 쿼리 백업
-  const [empRes, scoresRes, attRes, trainingRes, historyRes, counselRes] = await Promise.all([
+  // 2. 관련된 7개 테이블 전수 병렬 쿼리 백업
+  const [empRes, empHistoriesRes, scoresRes, attRes, trainingRes, historyRes, counselRes] = await Promise.all([
     studentIds.length > 0
       ? supabase.from('student_employments').select('*').in('id', studentIds)
+      : Promise.resolve({ data: [] as any[], error: null }),
+    studentIds.length > 0
+      ? supabase.from('student_employment_histories').select('*').in('student_id', studentIds).order('employment_order', { ascending: true })
       : Promise.resolve({ data: [] as any[], error: null }),
     studentIds.length > 0
       ? supabase.from('student_scores').select('*').in('student_id', studentIds)
@@ -61,6 +69,9 @@ async function getFullStudentSnapshotDataForGrade(graduationYear: string, baseYe
   ]);
 
   const employments = empRes.data || [];
+  const empHistories = (!empHistoriesRes.error || isMissingEmploymentHistoryTableError(empHistoriesRes.error))
+    ? (empHistoriesRes.data || [])
+    : [];
   const scores = scoresRes.data || [];
   const attendance = attRes.data || [];
   const trainings = trainingRes.data || [];
@@ -70,6 +81,7 @@ async function getFullStudentSnapshotDataForGrade(graduationYear: string, baseYe
   // 3. 학생별 객체로 전수 결합 (100% 원형 보존)
   return students.map(s => {
     const studentEmp = employments.find(e => e.id === s.id) || null;
+    const studentEmpHistories = empHistories.filter(eh => eh.student_id === s.id);
     const studentScores = scores.filter(sc => sc.student_id === s.id);
     const studentAtt = attendance.filter(at => at.student_id === s.id);
     const studentTrainings = trainings.filter(tr => tr.student_id === s.id);
@@ -90,6 +102,7 @@ async function getFullStudentSnapshotDataForGrade(graduationYear: string, baseYe
       ...s,
       // 백업 관계 데이터 명시적 100% 바인딩
       student_employments_backup: empObj,
+      employment_histories_backup: studentEmpHistories,
       student_scores_backup: studentScores,
       student_attendance_backup: studentAtt,
       field_training_backup: studentTrainings,
@@ -341,6 +354,7 @@ export async function restoreAcademicSnapshot(snapshotId: string) {
       const { 
         id: studentId, 
         student_employments_backup, 
+        employment_histories_backup,
         student_scores_backup, 
         student_attendance_backup, 
         field_training_backup, 
@@ -377,6 +391,21 @@ export async function restoreAcademicSnapshot(snapshotId: string) {
         await supabase
           .from('student_employments')
           .upsert(empPayload, { onConflict: 'id' });
+
+        // 1-2-1. 정규화 취업 이력 테이블(student_employment_histories) 복원 (신규 백업 + 구버전 remarks JSON 호환)
+        const historyItemsToRestore = Array.isArray(employment_histories_backup) && employment_histories_backup.length > 0
+          ? employment_histories_backup.map((h: any, idx: number) => ({
+              order: h.employment_order || h.order || idx + 1,
+              company: h.company || '',
+              company_type: h.company_type || '미지정',
+              business_type: h.business_type || '채용진행중',
+              is_primary: Boolean(h.is_primary),
+            }))
+          : parseLegacyEmploymentHistory(empPayload);
+
+        if (historyItemsToRestore.length > 0) {
+          await replaceStudentEmploymentHistories(supabase, studentId, historyItemsToRestore);
+        }
       }
 
       // 1-3. student_scores (교과 성적) 복원

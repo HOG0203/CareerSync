@@ -1,5 +1,11 @@
 import { createClient, createAdminClient } from '@/lib/supabase/server';
 import { StudentEmploymentData, FieldTrainingRecord, MAJOR_SORT_ORDER } from './types';
+import {
+  EmploymentHistoryItem,
+  isMissingEmploymentHistoryTableError,
+  parseLegacyEmploymentHistory,
+  pickPrimaryEmploymentRecord,
+} from './employment-history';
 import { cache } from 'react';
 import { unstable_cache } from 'next/cache';
 
@@ -21,9 +27,26 @@ export async function clearDashboardStudentDataCache(graduationYear?: string) {
 /**
  * [대시보드 전용] 차트 렌더링에 필요한 최소한의 필드만 가져옵니다. (Next.js 글로벌 영구 캐싱)
  */
-async function fetchDashboardStudentData(graduationYear: string): Promise<StudentEmploymentData[]> {
+async function fetchDashboardStudentData(graduationYear: string, baseYear?: number): Promise<StudentEmploymentData[]> {
   const supabase = createAdminClient();
   const gradYearInt = parseInt(graduationYear);
+
+  if (!isNaN(gradYearInt)) {
+    const { data: rpcRows, error: rpcErr } = await supabase.rpc('get_dashboard_student_rows', {
+      p_graduation_year: gradYearInt,
+      p_academic_year: baseYear ?? null,
+    });
+
+    if (!rpcErr && Array.isArray(rpcRows)) {
+      return (rpcRows as StudentEmploymentData[]).sort((a, b) => {
+        const indexA = MAJOR_SORT_ORDER.indexOf(a.major || '');
+        const indexB = MAJOR_SORT_ORDER.indexOf(b.major || '');
+        if (indexA !== indexB) return (indexA === -1 ? 999 : indexA) - (indexB === -1 ? 999 : indexB);
+        if (a.class_info !== b.class_info) return (a.class_info || '').localeCompare(b.class_info || '');
+        return (a.student_number || '').localeCompare(b.student_number || '', undefined, { numeric: true });
+      });
+    }
+  }
 
   const { data: students, error } = await supabase
     .from('students')
@@ -78,7 +101,19 @@ async function fetchDashboardStudentData(graduationYear: string): Promise<Studen
 const dashboardStudentDataCacheMap = new Map<string, ReturnType<typeof unstable_cache>>();
 
 export async function getDashboardStudentData(graduationYear: string, baseYear?: number): Promise<StudentEmploymentData[]> {
-  return getCachedFilteredStudentData(graduationYear, baseYear);
+  const cacheKey = `${graduationYear}-${baseYear || 2026}`;
+  if (!dashboardStudentDataCacheMap.has(cacheKey)) {
+    const cachedFn = unstable_cache(
+      async () => fetchDashboardStudentData(graduationYear, baseYear),
+      [`dashboard-student-data-v2-${cacheKey}`],
+      {
+        revalidate: 60,
+        tags: [`emp-status-${graduationYear}`, 'students', 'teachers']
+      }
+    );
+    dashboardStudentDataCacheMap.set(cacheKey, cachedFn);
+  }
+  return dashboardStudentDataCacheMap.get(cacheKey)!();
 }
 
 
@@ -86,7 +121,11 @@ export async function getDashboardStudentData(graduationYear: string, baseYear?:
 /**
  * 특정 졸업연도의 모든 학생 및 취업/실습 데이터를 가져와 평탄화합니다.
  */
-export async function getFilteredStudentData(graduationYear: string, baseYear?: number): Promise<StudentEmploymentData[]> {
+export async function getFilteredStudentData(
+  graduationYear: string,
+  baseYear?: number,
+  filters?: { major?: string; classInfo?: string }
+): Promise<StudentEmploymentData[]> {
   const supabase = createAdminClient();
 
   const isEnrolled = graduationYear === 'enrolled';
@@ -117,6 +156,12 @@ export async function getFilteredStudentData(graduationYear: string, baseYear?: 
     } else if (!isAllStudents && !isNaN(gradYearInt)) {
       studentQuery = studentQuery.eq('graduation_year', gradYearInt);
     }
+    if (filters?.major) {
+      studentQuery = studentQuery.eq('major', filters.major);
+    }
+    if (filters?.classInfo) {
+      studentQuery = studentQuery.eq('class_info', filters.classInfo);
+    }
 
     const studentsResult = await studentQuery;
     if (studentsResult.error) {
@@ -140,7 +185,7 @@ export async function getFilteredStudentData(graduationYear: string, baseYear?: 
 
   // [최적화 2단계] 추출한 studentIds로 실습 기록, 학적 이력, 담임 프로필 병렬 쿼리
   // 전체 학생 조회(isAllStudents) 시에는 URL 길이 제한을 피하기 위해 전체 대상 쿼리 실행
-  const [trainingsResult, historyResult, teachersResult] = await Promise.all([
+  const [trainingsResult, historyResult, teachersResult, empHistoriesResult] = await Promise.all([
     isAllStudents
       ? supabase
           .from('field_training_records')
@@ -170,12 +215,43 @@ export async function getFilteredStudentData(graduationYear: string, baseYear?: 
     supabase
       .from('profiles')
       .select('username, full_name, assigned_grade, assigned_major, assigned_class, assigned_year')
-      .not('assigned_major', 'is', null)
+      .not('assigned_major', 'is', null),
+    isAllStudents
+      ? supabase
+          .from('student_employment_histories')
+          .select('id, student_id, employment_order, company, company_type, business_type, is_primary')
+          .order('employment_order', { ascending: true })
+          .range(0, 5000)
+      : (studentIds.length > 0
+          ? supabase
+              .from('student_employment_histories')
+              .select('id, student_id, employment_order, company, company_type, business_type, is_primary')
+              .in('student_id', studentIds)
+              .order('employment_order', { ascending: true })
+          : Promise.resolve({ data: [] as any[], error: null }))
   ]);
 
   const trainings = trainingsResult.data || [];
   const historyData = historyResult?.data || [];
   const teachers = teachersResult?.data || [];
+  const empHistoriesByStudent = new Map<string, EmploymentHistoryItem[]>();
+  if (!empHistoriesResult?.error && Array.isArray(empHistoriesResult?.data)) {
+    for (const row of empHistoriesResult.data as any[]) {
+      if (!row?.student_id) continue;
+      const list = empHistoriesByStudent.get(row.student_id) || [];
+      list.push({
+        id: row.id,
+        order: row.employment_order || list.length + 1,
+        company: row.company || '',
+        company_type: row.company_type || '미지정',
+        business_type: row.business_type || '채용진행중',
+        is_primary: Boolean(row.is_primary),
+      });
+      empHistoriesByStudent.set(row.student_id, list);
+    }
+  } else if (empHistoriesResult?.error && !isMissingEmploymentHistoryTableError(empHistoriesResult.error)) {
+    console.error('Error fetching student_employment_histories:', empHistoriesResult.error);
+  }
 
   // 3. 데이터 평탄화 (데이터 뒤섞임 방지를 위해 명시적 객체 생성)
   const flattened = students.map(s => {
@@ -206,10 +282,18 @@ export async function getFilteredStudentData(graduationYear: string, baseYear?: 
 
     // 시스템(profiles)에 등록된 담임교사가 있으면 최우선 반영하여 실시간 동기화
     const teacherName = (matchedT ? (matchedT.username || matchedT.full_name) : null) || hist?.teacher_name || (s as any).teacher_name || undefined;
+    const studentEmpHistories = empHistoriesByStudent.get(s.id) || parseLegacyEmploymentHistory(emp);
+    const primaryEmp = pickPrimaryEmploymentRecord(studentEmpHistories);
 
     return {
       ...studentBase,
       ...emp,
+      ...(primaryEmp ? {
+        company: primaryEmp.company,
+        company_type: primaryEmp.company_type && primaryEmp.company_type !== '미지정' ? primaryEmp.company_type : emp.company_type,
+        business_type: primaryEmp.business_type || emp.business_type,
+      } : {}),
+      employment_histories: studentEmpHistories,
       // 히스토리 정보가 있으면 우선 적용 (시간 여행 기능)
       ...(hist ? {
         major: hist.major,
@@ -251,11 +335,18 @@ export async function getFilteredStudentData(graduationYear: string, baseYear?: 
  */
 const filteredStudentDataCacheMap = new Map<string, ReturnType<typeof unstable_cache>>();
 
-export async function getCachedFilteredStudentData(graduationYear: string, baseYear?: number): Promise<StudentEmploymentData[]> {
-  const cacheKey = `${graduationYear}-${baseYear || 2026}`;
+export async function getCachedFilteredStudentData(
+  graduationYear: string,
+  baseYear?: number,
+  filters?: { major?: string; classInfo?: string }
+): Promise<StudentEmploymentData[]> {
+  const filterSuffix = filters?.major || filters?.classInfo
+    ? `-${filters?.major || 'all'}-${filters?.classInfo || 'all'}`
+    : '';
+  const cacheKey = `${graduationYear}-${baseYear || 2026}${filterSuffix}`;
   if (!filteredStudentDataCacheMap.has(cacheKey)) {
     const cachedFn = unstable_cache(
-      async () => getFilteredStudentData(graduationYear, baseYear),
+      async () => getFilteredStudentData(graduationYear, baseYear, filters),
       [`filtered-student-data-v2-${cacheKey}`],
       {
         revalidate: 60,
@@ -396,15 +487,52 @@ export async function getCachedAdminStudentData(graduationYear: number): Promise
 async function fetchMiddleSchoolEmploymentData(): Promise<StudentEmploymentData[]> {
   const supabase = createAdminClient();
 
+  const rpcRows: StudentEmploymentData[] = [];
+  let rpcErr: any = null;
+  let rpcFrom = 0;
+  const RPC_PAGE_SIZE = 1000;
+  while (true) {
+    const { data, error } = await supabase
+      .rpc('get_middle_school_employment_rows')
+      .range(rpcFrom, rpcFrom + RPC_PAGE_SIZE - 1);
+    if (error) {
+      rpcErr = error;
+      break;
+    }
+    if (!data || data.length === 0) break;
+    rpcRows.push(...(data as StudentEmploymentData[]));
+    if (data.length < RPC_PAGE_SIZE) break;
+    rpcFrom += RPC_PAGE_SIZE;
+  }
+
+  if (!rpcErr && rpcRows.length > 0) {
+    return rpcRows.sort((a, b) => {
+      if (a.graduation_year !== b.graduation_year) {
+        return (b.graduation_year || 0) - (a.graduation_year || 0);
+      }
+      const indexA = MAJOR_SORT_ORDER.indexOf(a.major || '');
+      const indexB = MAJOR_SORT_ORDER.indexOf(b.major || '');
+      if (indexA !== indexB) return (indexA === -1 ? 999 : indexA) - (indexB === -1 ? 999 : indexB);
+      if (a.class_info !== b.class_info) return (a.class_info || '').localeCompare(b.class_info || '');
+      return (a.student_number || '').localeCompare(b.student_number || '', undefined, { numeric: true });
+    });
+  }
+
   const SELECT_FIELDS_WITH_ADMISSION = 'id, student_name, student_number, graduation_year, major, class_info, middle_school, admission_rank_percentile, admission_type, special_notes, career_aspiration, student_employments (id, is_desiring_employment, employment_status, company_type, business_type, company, remarks)';
   const SELECT_FIELDS_BASE = 'id, student_name, student_number, graduation_year, major, class_info, special_notes, career_aspiration, student_employments (id, is_desiring_employment, employment_status, company_type, business_type, company, remarks)';
 
-  // 실습처 정보 비동기 쿼리를 학생 쿼리와 병렬로 즉시 시작
+  // 실습처 정보 및 다중 취업 이력 비동기 쿼리를 학생 쿼리와 병렬로 즉시 시작
   const trainingsPromise = supabase
     .from('field_training_records')
     .select('student_id, company, training_order')
     .not('company', 'is', null)
     .order('training_order', { ascending: false })
+    .range(0, 5000);
+
+  const empHistoriesPromise = supabase
+    .from('student_employment_histories')
+    .select('student_id, employment_order, company, company_type, business_type, is_primary')
+    .order('employment_order', { ascending: true })
     .range(0, 5000);
 
   let students: any[] = [];
@@ -441,14 +569,33 @@ async function fetchMiddleSchoolEmploymentData(): Promise<StudentEmploymentData[
     from += PAGE_SIZE;
   }
 
-  // 2. 실습처 결과 수신 및 O(1) 맵 생성
-  const { data: trainings } = await trainingsPromise;
+  // 2. 실습처 및 다중 취업 이력 결과 수신 및 O(1) 맵 생성
+  const [{ data: trainings }, empHistRes] = await Promise.all([
+    trainingsPromise,
+    empHistoriesPromise,
+  ]);
   const trainingCompanyMap = new Map<string, string>();
   if (trainings) {
     for (const t of trainings) {
       if (t.student_id && t.company && !trainingCompanyMap.has(t.student_id)) {
         trainingCompanyMap.set(t.student_id, t.company);
       }
+    }
+  }
+
+  const empHistMap = new Map<string, EmploymentHistoryItem[]>();
+  if (!empHistRes?.error && Array.isArray(empHistRes?.data)) {
+    for (const row of empHistRes.data as any[]) {
+      if (!row?.student_id) continue;
+      const list = empHistMap.get(row.student_id) || [];
+      list.push({
+        order: row.employment_order || list.length + 1,
+        company: row.company || '',
+        company_type: row.company_type || '미지정',
+        business_type: row.business_type || '채용진행중',
+        is_primary: Boolean(row.is_primary),
+      });
+      empHistMap.set(row.student_id, list);
     }
   }
 
@@ -459,20 +606,13 @@ async function fetchMiddleSchoolEmploymentData(): Promise<StudentEmploymentData[
     const emp = rawEmp || {};
     const latestTrainingCompany = trainingCompanyMap.get(s.id);
 
-    // 취업 이력 (remarks에 저장된 다중 취업 배열 확인, 채용진행중은 제외)
-    let employmentHistory: any[] = [];
-    if (emp.remarks && typeof emp.remarks === 'string' && emp.remarks.trim().startsWith('[')) {
-      try {
-        const parsed = JSON.parse(emp.remarks);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          employmentHistory = parsed.filter((item: any) => {
-            if (!item || !(item.company || '').trim()) return false;
-            const b = (item.business_type || '').trim();
-            return !b.includes('채용') && b !== '미취업' && b !== '제외인정자';
-          });
-        }
-      } catch (e) {}
-    }
+    // 취업 이력 (정규화 테이블 우선, 없으면 레거시 remarks JSON 폴백)
+    const rawHistories = empHistMap.get(s.id) || parseLegacyEmploymentHistory(emp);
+    const employmentHistory = rawHistories.filter((item) => {
+      if (!item || !(item.company || '').trim()) return false;
+      const b = (item.business_type || '').trim();
+      return !b.includes('채용') && b !== '미취업' && b !== '제외인정자';
+    });
 
     // 다중 취업 내역이 2건 이상인 경우 각각을 개별 행으로 분리(Row Split)하여 수치 극대화!
     if (employmentHistory.length > 1) {
