@@ -23,7 +23,8 @@ import {
   parseScheduleExcel, 
   exportScheduleToExcel,
   generateSemesterWeeksFromConfig,
-  findCurrentWeekNum
+  findCurrentWeekNum,
+  mergeSpecialDayScheduleList
 } from '@/lib/substitute/event-helper';
 import { ParsedTimetableResult } from '@/lib/timetable/parser';
 import { getDayOfWeekFromDate } from '@/lib/substitute/validator';
@@ -629,8 +630,11 @@ export function AcademicScheduleModal({
 
     // 3. 단축 및 대체 요일
     specialDaySchedules.forEach(s => {
+      const origDay = s.originalDayOfWeek || getDayOfWeekFromDate(s.date);
       const isShift = Boolean(s.periodOverrides && s.periodOverrides[1] === 2 && s.periodOverrides[6] === 7);
-      const isPureShortened = Boolean(s.shortenedPeriods && !isShift && (!s.targetDayOfWeek || s.targetDayOfWeek === (s.originalDayOfWeek || getDayOfWeekFromDate(s.date))));
+      const isSwap = Boolean(s.targetDayOfWeek && origDay && s.targetDayOfWeek !== origDay);
+      const hasOverrides = Boolean(s.periodOverrides && Object.keys(s.periodOverrides).length > 0);
+      const isPureShortened = Boolean(s.shortenedPeriods && !isShift && !isSwap && !hasOverrides);
 
       if (isPureShortened) {
         list.push({
@@ -644,19 +648,19 @@ export function AcademicScheduleModal({
           rawItem: s,
         });
       } else {
-        const hasOverrides = Boolean(s.periodOverrides && Object.keys(s.periodOverrides).length > 0);
-        let title = `${s.targetDayOfWeek}요일 대체 시간표`;
-        let badgeLabel = '🔄 요일대체';
-        let details = `${s.originalDayOfWeek || '당일'}요일에 ${s.targetDayOfWeek}요일 시간표로 수업 대체 (${s.description || '시간표 변경'})`;
+        const shortSuffix = s.shortenedPeriods ? ` + ${s.shortenedPeriods}교시 단축` : '';
+        let title = `${s.targetDayOfWeek}요일 대체 시간표${shortSuffix}`;
+        let badgeLabel = s.shortenedPeriods ? '🔄⏰ 대체+단축' : '🔄 요일대체';
+        let details = `${origDay || '당일'}요일에 ${s.targetDayOfWeek}요일 시간표로 수업 대체${s.shortenedPeriods ? ` (${s.shortenedPeriods}교시 단축)` : ''} (${s.description || '시간표 변경'})`;
 
         if (isShift) {
-          title = s.description || `${s.targetDayOfWeek}요일 2~7교시 시수확보 대체`;
+          title = s.description || `${s.targetDayOfWeek}요일 2~7교시 시수확보 대체${shortSuffix}`;
           badgeLabel = '🔀 시수확보';
-          details = `${s.targetDayOfWeek}요일 2~7교시 ➔ 당일 1~6교시 배정${s.shortenedPeriods === 6 ? ' (7교시 없음)' : ''}`;
+          details = `${s.targetDayOfWeek}요일 2~7교시 ➔ 당일 1~6교시 배정${s.shortenedPeriods ? ` (${s.shortenedPeriods}교시 단축)` : ''}`;
         } else if (hasOverrides) {
-          title = s.description || '교시 변형/연속';
-          badgeLabel = '🔗 교시연속';
-          details = s.description || '교시 연속/중복 진행';
+          title = s.description || `교시 변형/연속${shortSuffix}`;
+          badgeLabel = s.shortenedPeriods ? '🔗⏰ 변형+단축' : '🔗 교시연속';
+          details = `${s.description || '교시 연속/중복 진행'}${s.shortenedPeriods ? ` (${s.shortenedPeriods}교시 단축)` : ''}`;
         }
 
         list.push({
@@ -814,7 +818,7 @@ export function AcademicScheduleModal({
       if (confirm(`엑셀에서 총 ${totalCount}건의 일정을 불러왔습니다.\n(휴업일: ${parsed.vacations.length}건, 행사: ${parsed.events.length}건, 단축/대체: ${parsed.specialDays.length}건, 시험: ${parsed.exams.length}건)\n기존 일정에 추가하시겠습니까?`)) {
         if (parsed.vacations.length > 0) setVacations(p => [...p, ...parsed.vacations]);
         if (parsed.events.length > 0) setEvents(p => [...p, ...parsed.events]);
-        if (parsed.specialDays.length > 0) setSpecialDaySchedules(p => [...p, ...parsed.specialDays]);
+        if (parsed.specialDays.length > 0) setSpecialDaySchedules(p => mergeSpecialDayScheduleList(p, parsed.specialDays));
         if (parsed.exams.length > 0) setExamPeriods(p => [...p, ...parsed.exams]);
         alert('엑셀 일정이 성공적으로 반영되었습니다!');
       }
@@ -1173,49 +1177,78 @@ export function AcademicScheduleModal({
       setVacations(p => [...p.filter(v => v.id !== targetId), newVac].sort((a, b) => a.startDate.localeCompare(b.startDate)));
     } else if (activeCategory === 'shortened') {
       const targetId = (editingScheduleId?.category === 'shortened') ? editingScheduleId.id : `sp-short-${Date.now()}`;
-      const newSp: SpecialDaySchedule = {
-        id: targetId,
-        date: dateStr,
-        originalDayOfWeek: dayOfWeek,
-        targetDayOfWeek: dayOfWeek,
-        shortenedPeriods: modalShortenedPeriods,
-        description: modalShortenedDesc.trim() || `${modalShortenedPeriods}교시 단축수업 운영`,
-      };
-      setSpecialDaySchedules(p => [...p.filter(s => s.id !== targetId && s.date !== dateStr), newSp].sort((a, b) => a.date.localeCompare(b.date)));
+      setSpecialDaySchedules(p => {
+        const existingForDate = p.find(s => s.id === targetId || s.date === dateStr);
+        const hasSwapOrOverride = Boolean(
+          existingForDate && (
+            (existingForDate.targetDayOfWeek && existingForDate.targetDayOfWeek !== dayOfWeek) ||
+            (existingForDate.periodOverrides && Object.keys(existingForDate.periodOverrides).length > 0)
+          )
+        );
+        const mergedTargetDay = hasSwapOrOverride ? existingForDate!.targetDayOfWeek : dayOfWeek;
+        const mergedOverrides = hasSwapOrOverride ? existingForDate!.periodOverrides : undefined;
+        const defaultDesc = hasSwapOrOverride
+          ? `${mergedTargetDay !== dayOfWeek ? `${mergedTargetDay}요일 대체 + ` : ''}${modalShortenedPeriods}교시 단축수업 운영`
+          : `${modalShortenedPeriods}교시 단축수업 운영`;
+
+        const newSp: SpecialDaySchedule = {
+          id: existingForDate?.id || targetId,
+          date: dateStr,
+          originalDayOfWeek: dayOfWeek,
+          targetDayOfWeek: mergedTargetDay,
+          periodOverrides: mergedOverrides,
+          shortenedPeriods: modalShortenedPeriods,
+          description: modalShortenedDesc.trim() || defaultDesc,
+        };
+        return [...p.filter(s => s.id !== targetId && s.date !== dateStr), newSp].sort((a, b) => a.date.localeCompare(b.date));
+      });
     } else if (activeCategory === 'special_day') {
       const targetId = (editingScheduleId?.category === 'special_day') ? editingScheduleId.id : `sp-swap-${Date.now()}`;
-      let newSp: SpecialDaySchedule;
-      if (modalSwapMode === 'period_block') {
-        const desc = modalSwapDesc.trim() || `${dayOfWeek}요일 ${modalBlockSourcePeriod}교시 수업 ${modalBlockSourcePeriod}~${modalBlockTargetPeriod}교시 연속/중복 진행`;
-        newSp = {
-          id: targetId,
-          date: dateStr,
-          originalDayOfWeek: dayOfWeek,
-          targetDayOfWeek: dayOfWeek,
-          periodOverrides: { [modalBlockTargetPeriod]: modalBlockSourcePeriod },
-          description: desc,
-        };
-      } else {
-        let overrides: Record<number, number> | undefined = undefined;
-        if (modalSwapShift) {
-          overrides = { 1: 2, 2: 3, 3: 4, 4: 5, 5: 6, 6: 7 };
-        }
-        const shortened = modalSwapShorten7 ? 6 : undefined;
-        const defaultDesc = modalSwapShift 
-          ? `${dayOfWeek}요일에 ${modalSwapTargetDay}요일 2~7교시 시수확보 대체 운영${modalSwapShorten7 ? ' (7교시 없음)' : ''}`
-          : `${dayOfWeek}요일에 ${modalSwapTargetDay}요일 시간표 대체 운영`;
+      setSpecialDaySchedules(p => {
+        const existingForDate = p.find(s => s.id === targetId || s.date === dateStr);
+        const preservedShortened = existingForDate?.shortenedPeriods;
+        let newSp: SpecialDaySchedule;
 
-        newSp = {
-          id: targetId,
-          date: dateStr,
-          originalDayOfWeek: dayOfWeek,
-          targetDayOfWeek: modalSwapTargetDay,
-          periodOverrides: overrides,
-          shortenedPeriods: shortened,
-          description: modalSwapDesc.trim() || defaultDesc,
-        };
-      }
-      setSpecialDaySchedules(p => [...p.filter(s => s.id !== targetId && s.date !== dateStr), newSp].sort((a, b) => a.date.localeCompare(b.date)));
+        if (modalSwapMode === 'period_block') {
+          const shortSuffix = preservedShortened ? ` + ${preservedShortened}교시 단축` : '';
+          const desc = modalSwapDesc.trim() || `${dayOfWeek}요일 ${modalBlockSourcePeriod}교시 수업 ${modalBlockSourcePeriod}~${modalBlockTargetPeriod}교시 연속/중복 진행${shortSuffix}`;
+          newSp = {
+            id: existingForDate?.id || targetId,
+            date: dateStr,
+            originalDayOfWeek: dayOfWeek,
+            targetDayOfWeek: existingForDate?.targetDayOfWeek && existingForDate.targetDayOfWeek !== dayOfWeek
+              ? existingForDate.targetDayOfWeek
+              : dayOfWeek,
+            periodOverrides: { [modalBlockTargetPeriod]: modalBlockSourcePeriod },
+            shortenedPeriods: preservedShortened,
+            description: desc,
+          };
+        } else {
+          let overrides: Record<number, number> | undefined = undefined;
+          if (modalSwapShift) {
+            overrides = { 1: 2, 2: 3, 3: 4, 4: 5, 5: 6, 6: 7 };
+          }
+          const isEditingSpecialDay = editingScheduleId?.category === 'special_day';
+          const shortened = modalSwapShorten7
+            ? 6
+            : (isEditingSpecialDay && preservedShortened === 6 ? undefined : preservedShortened);
+          const shortSuffix = shortened ? ` (${shortened}교시 단축)` : '';
+          const defaultDesc = modalSwapShift
+            ? `${dayOfWeek}요일에 ${modalSwapTargetDay}요일 2~7교시 시수확보 대체 운영${modalSwapShorten7 ? ' (7교시 없음)' : shortSuffix}`
+            : `${dayOfWeek}요일에 ${modalSwapTargetDay}요일 시간표 대체 운영${shortSuffix}`;
+
+          newSp = {
+            id: existingForDate?.id || targetId,
+            date: dateStr,
+            originalDayOfWeek: dayOfWeek,
+            targetDayOfWeek: modalSwapTargetDay,
+            periodOverrides: overrides,
+            shortenedPeriods: shortened,
+            description: modalSwapDesc.trim() || defaultDesc,
+          };
+        }
+        return [...p.filter(s => s.id !== targetId && s.date !== dateStr), newSp].sort((a, b) => a.date.localeCompare(b.date));
+      });
     } else if (activeCategory === 'exam') {
       const name = modalExamName.trim();
       if (!name) {
@@ -1507,10 +1540,7 @@ export function AcademicScheduleModal({
       description: newSpecialDesc.trim() || `${origDay}요일에 ${newSpecialTargetDay}요일 시간표로 전교 수업 운영`,
     };
 
-    setSpecialDaySchedules(prev => {
-      const filtered = prev.filter(s => s.id !== (editingSpecialDayId || updatedSpecial.id) && s.date !== newSpecialDate);
-      return [...filtered, updatedSpecial].sort((a, b) => a.date.localeCompare(b.date));
-    });
+    setSpecialDaySchedules(prev => mergeSpecialDayScheduleList(prev.filter(s => s.id !== editingSpecialDayId), [updatedSpecial]));
 
     handleCancelEditSpecialDay();
   };
@@ -1555,10 +1585,7 @@ export function AcademicScheduleModal({
       description: newCustomDesc.trim() || defaultDesc,
     };
 
-    setSpecialDaySchedules(prev => {
-      const filtered = prev.filter(s => s.id !== (editingCustomClassId || updatedCustom.id) && s.date !== newCustomDate);
-      return [...filtered, updatedCustom].sort((a, b) => a.date.localeCompare(b.date));
-    });
+    setSpecialDaySchedules(prev => mergeSpecialDayScheduleList(prev.filter(s => s.id !== editingCustomClassId), [updatedCustom]));
 
     handleCancelEditCustomClass();
   };
@@ -1567,6 +1594,34 @@ export function AcademicScheduleModal({
     if (editingSpecialDayId === id) handleCancelEditSpecialDay();
     if (editingCustomClassId === id) handleCancelEditCustomClass();
     setSpecialDaySchedules(prev => prev.filter(s => s.id !== id));
+  };
+
+  const handleClearSpecialDayPart = (id: string, part: 'shortened' | 'swap') => {
+    setSpecialDaySchedules(prev =>
+      prev.flatMap(s => {
+        if (s.id !== id) return [s];
+        const origDay = s.originalDayOfWeek || getDayOfWeekFromDate(s.date) || '금';
+        const hasSwapOrOverride = Boolean(
+          (s.targetDayOfWeek && s.targetDayOfWeek !== origDay) ||
+          (s.periodOverrides && Object.keys(s.periodOverrides).length > 0)
+        );
+        if (part === 'shortened') {
+          if (!hasSwapOrOverride) return [];
+          return [{
+            ...s,
+            shortenedPeriods: undefined,
+            description: `${s.targetDayOfWeek}요일 대체 시간표`,
+          }];
+        }
+        if (!s.shortenedPeriods) return [];
+        return [{
+          ...s,
+          targetDayOfWeek: origDay,
+          periodOverrides: undefined,
+          description: `${s.shortenedPeriods}교시 단축수업 운영`,
+        }];
+      })
+    );
   };
 
   // ===================== [TAB 1: 지필평가/시험 핸들러] =====================
@@ -2202,20 +2257,34 @@ export function AcademicScheduleModal({
 
                             {/* 단축수업 / 대체요일 */}
                             {selectedDayObj.specialDays.map(s => {
+                              const origDay = s.originalDayOfWeek || getDayOfWeekFromDate(s.date);
+                              const isSwap = Boolean(s.targetDayOfWeek && origDay && s.targetDayOfWeek !== origDay);
+                              const hasOverrides = Boolean(s.periodOverrides && Object.keys(s.periodOverrides).length > 0);
                               const isShort = Boolean(s.shortenedPeriods);
+                              const isCombined = isShort && (isSwap || hasOverrides);
                               return (
-                                <div key={s.id} className={cn("p-2.5 rounded-xl bg-white flex items-center justify-between shadow-2xs border", isShort ? "border-amber-300" : "border-indigo-200")}>
+                                <div key={s.id} className={cn("p-2.5 rounded-xl bg-white flex items-center justify-between shadow-2xs border", (isSwap || hasOverrides) ? "border-indigo-200" : "border-amber-300")}>
                                   <div className="space-y-0.5">
-                                    <span className={cn("text-[10px] font-black px-1.5 py-0.5 rounded", isShort ? "bg-amber-100 text-amber-900" : "bg-indigo-100 text-indigo-900")}>
-                                      {isShort ? '단축수업' : '대체요일'}
+                                    <span className={cn("text-[10px] font-black px-1.5 py-0.5 rounded", isCombined ? "bg-purple-100 text-purple-900" : isShort ? "bg-amber-100 text-amber-900" : "bg-indigo-100 text-indigo-900")}>
+                                      {isCombined ? '대체+단축' : isShort ? '단축수업' : '대체요일'}
                                     </span>
                                     <div className="text-xs font-black text-slate-900">
-                                      {isShort ? `⏰ ${s.shortenedPeriods}교시 단축수업` : `🔄 ${s.targetDayOfWeek}요일 대체 시간표`}
+                                      {isCombined
+                                        ? `🔄 ${s.targetDayOfWeek}요일 대체 + ⏰ ${s.shortenedPeriods}교시 단축`
+                                        : isShort
+                                          ? `⏰ ${s.shortenedPeriods}교시 단축수업`
+                                          : `🔄 ${s.targetDayOfWeek}요일 대체 시간표`}
                                     </div>
                                     {s.description && <div className="text-[11px] text-slate-500">{s.description}</div>}
                                   </div>
-                                  <div className="flex items-center gap-1">
-                                    <Button variant="ghost" size="sm" onClick={() => isShort ? handleDayModalPrefillShortened(s) : handleDayModalPrefillSwapDay(s)} className="h-7 px-2 text-xs font-bold text-indigo-600">수정</Button>
+                                  <div className="flex items-center gap-1 flex-wrap justify-end">
+                                    {isCombined && (
+                                      <>
+                                        <Button variant="ghost" size="sm" onClick={() => handleClearSpecialDayPart(s.id, 'swap')} className="h-7 px-1.5 text-[11px] font-bold text-slate-600">대체해제</Button>
+                                        <Button variant="ghost" size="sm" onClick={() => handleClearSpecialDayPart(s.id, 'shortened')} className="h-7 px-1.5 text-[11px] font-bold text-slate-600">단축해제</Button>
+                                      </>
+                                    )}
+                                    <Button variant="ghost" size="sm" onClick={() => (isShort && !isSwap && !hasOverrides) ? handleDayModalPrefillShortened(s) : handleDayModalPrefillSwapDay(s)} className="h-7 px-2 text-xs font-bold text-indigo-600">수정</Button>
                                     <Button variant="ghost" size="sm" onClick={() => handleDeleteSpecialDay(s.id)} className="h-7 px-2 text-xs font-bold text-rose-600">삭제</Button>
                                   </div>
                                 </div>
@@ -2353,20 +2422,21 @@ export function AcademicScheduleModal({
                           {cDay.specialDays.map(s => {
                             const hasOverrides = Boolean(s.periodOverrides && Object.keys(s.periodOverrides).length > 0);
                             const isShift = Boolean(s.periodOverrides && s.periodOverrides[1] === 2 && s.periodOverrides[6] === 7);
-                            let label = `🔄 ${s.targetDayOfWeek}요일대체`;
-                            let tooltip = s.description || `${s.targetDayOfWeek}요일 대체`;
+                            const shortSuffix = s.shortenedPeriods ? `+${s.shortenedPeriods}교시단축` : '';
+                            let label = `🔄 ${s.targetDayOfWeek}요일대체${shortSuffix}`;
+                            let tooltip = s.description || `${s.targetDayOfWeek}요일 대체${s.shortenedPeriods ? ` (${s.shortenedPeriods}교시 단축)` : ''}`;
 
                             if (isShift) {
-                              label = `🔀 ${s.targetDayOfWeek} 2~7교시`;
-                              tooltip = s.description || `${s.targetDayOfWeek}요일 2~7교시 시수확보 대체 운영${s.shortenedPeriods === 6 ? ' (7교시 없음)' : ''}`;
-                            } else if (s.shortenedPeriods && s.targetDayOfWeek === (s.originalDayOfWeek || getDayOfWeekFromDate(s.date))) {
+                              label = `🔀 ${s.targetDayOfWeek} 2~7교시${s.shortenedPeriods && s.shortenedPeriods < 7 ? `(${s.shortenedPeriods}단축)` : ''}`;
+                              tooltip = s.description || `${s.targetDayOfWeek}요일 2~7교시 시수확보 대체 운영${s.shortenedPeriods ? ` (${s.shortenedPeriods}교시 단축)` : ''}`;
+                            } else if (s.shortenedPeriods && (!s.targetDayOfWeek || s.targetDayOfWeek === (s.originalDayOfWeek || getDayOfWeekFromDate(s.date))) && !hasOverrides) {
                               label = `⏰ ${s.shortenedPeriods}교시단축`;
                               tooltip = s.description || `${s.shortenedPeriods}교시 단축`;
                             } else if (hasOverrides && s.periodOverrides) {
                               const targetP = Number(Object.keys(s.periodOverrides)[0]) || 6;
                               const srcP = Number(s.periodOverrides[targetP]) || 5;
-                              label = `🔗 ${srcP}~${targetP}교시 연속`;
-                              tooltip = s.description || `[연속수업] ${srcP}교시 수업 ➔ ${targetP}교시 연속 진행`;
+                              label = `🔗 ${srcP}~${targetP}교시 연속${shortSuffix}`;
+                              tooltip = s.description || `[연속수업] ${srcP}교시 수업 ➔ ${targetP}교시 연속 진행${s.shortenedPeriods ? ` (${s.shortenedPeriods}교시 단축)` : ''}`;
                             }
 
                             return (
@@ -2510,7 +2580,7 @@ export function AcademicScheduleModal({
                     { key: 'holiday' as const, label: '방학/휴업일', count: vacations.length, icon: '🏖️' },
                     { key: 'exam' as const, label: '지필평가', count: examPeriods.length, icon: '📝' },
                     { key: 'shortened' as const, label: '단축수업', count: specialDaySchedules.filter(s => !!s.shortenedPeriods).length, icon: '⏰' },
-                    { key: 'special_day' as const, label: '교시연속/대체', count: specialDaySchedules.filter(s => !s.shortenedPeriods).length, icon: '🔗' },
+                    { key: 'special_day' as const, label: '교시연속/대체', count: specialDaySchedules.filter(s => !s.shortenedPeriods || (s.targetDayOfWeek && s.targetDayOfWeek !== (s.originalDayOfWeek || getDayOfWeekFromDate(s.date))) || (s.periodOverrides && Object.keys(s.periodOverrides).length > 0)).length, icon: '🔗' },
                     { key: 'event' as const, label: '학교행사', count: events.length, icon: '🎭' },
                   ].map(chip => (
                     <button
@@ -3468,12 +3538,18 @@ export function AcademicScheduleModal({
                             </div>
                           ))}
                           {curSp.map(s => {
-                            const isShort = !!s.shortenedPeriods;
+                            const origDay = s.originalDayOfWeek || getDayOfWeekFromDate(s.date);
+                            const isSwap = Boolean(s.targetDayOfWeek && origDay && s.targetDayOfWeek !== origDay);
+                            const hasOverrides = Boolean(s.periodOverrides && Object.keys(s.periodOverrides).length > 0);
+                            const isShort = Boolean(s.shortenedPeriods);
+                            const isCombined = isShort && (isSwap || hasOverrides);
                             return (
                               <div key={s.id} className="p-1.5 rounded-lg bg-white border border-indigo-200 text-xs font-bold flex items-center justify-between">
-                                <button type="button" onClick={() => isShort ? handleDayModalPrefillShortened(s) : handleDayModalPrefillSwapDay(s)} className="truncate text-left flex items-center gap-1 cursor-pointer">
-                                  <span>{isShort ? '⏰' : '🔄'}</span>
-                                  <span className="text-indigo-950 truncate">{isShort ? `${s.shortenedPeriods}교시 단축` : `${s.targetDayOfWeek} 대체`}</span>
+                                <button type="button" onClick={() => (isShort && !isSwap && !hasOverrides) ? handleDayModalPrefillShortened(s) : handleDayModalPrefillSwapDay(s)} className="truncate text-left flex items-center gap-1 cursor-pointer">
+                                  <span>{isCombined ? '🔄⏰' : isShort ? '⏰' : '🔄'}</span>
+                                  <span className="text-indigo-950 truncate">
+                                    {isCombined ? `${s.targetDayOfWeek} 대체+${s.shortenedPeriods}교시 단축` : isShort ? `${s.shortenedPeriods}교시 단축` : `${s.targetDayOfWeek} 대체`}
+                                  </span>
                                 </button>
                                 <Button variant="ghost" size="sm" onClick={() => { handleCancelEditMode(); handleDeleteSpecialDay(s.id); }} className="h-6 px-1.5 text-[10px] text-rose-600">삭제</Button>
                               </div>
@@ -3748,24 +3824,27 @@ export function AcademicScheduleModal({
                           {curSp.map(s => {
                             const isEditing = editingScheduleId?.id === s.id;
                             const isShift = Boolean(s.periodOverrides && s.periodOverrides[1] === 2 && s.periodOverrides[6] === 7);
-                            const isPureShort = Boolean(s.shortenedPeriods && !isShift && (!s.targetDayOfWeek || s.targetDayOfWeek === (s.originalDayOfWeek || getDayOfWeekFromDate(s.date))));
+                            const origDay = s.originalDayOfWeek || getDayOfWeekFromDate(s.date);
+                            const isSwap = Boolean(s.targetDayOfWeek && origDay && s.targetDayOfWeek !== origDay);
                             const hasOverrides = Boolean(s.periodOverrides && Object.keys(s.periodOverrides).length > 0);
+                            const isPureShort = Boolean(s.shortenedPeriods && !isShift && !isSwap && !hasOverrides);
+                            const shortSuffix = s.shortenedPeriods ? ` + ${s.shortenedPeriods}교시 단축` : '';
 
                             const desc = isShift
-                              ? `${s.targetDayOfWeek} 2~7교시 시수확보`
+                              ? `${s.targetDayOfWeek} 2~7교시 시수확보${shortSuffix}`
                               : isPureShort 
                               ? `${s.shortenedPeriods}교시 단축` 
                               : hasOverrides 
-                                ? (s.description || '교시 연속/변형') 
-                                : `${s.targetDayOfWeek} 대체`;
+                                ? `${s.description || '교시 연속/변형'}${!s.description && shortSuffix ? shortSuffix : ''}` 
+                                : `${s.targetDayOfWeek} 대체${shortSuffix}`;
 
                             const fullDesc = isShift
-                              ? (s.description || `${s.targetDayOfWeek}요일 2~7교시 시수확보 대체`)
+                              ? (s.description || `${s.targetDayOfWeek}요일 2~7교시 시수확보 대체${shortSuffix}`)
                               : isPureShort 
                               ? `${s.shortenedPeriods}교시 단축수업` 
                               : hasOverrides 
-                                ? (s.description || '교시 연속/변형 운영') 
-                                : `${s.targetDayOfWeek}요일 대체 시간표`;
+                                ? (s.description || `교시 연속/변형 운영${shortSuffix}`) 
+                                : `${s.targetDayOfWeek}요일 대체 시간표${shortSuffix}`;
 
                             return (
                               <div
@@ -3786,23 +3865,59 @@ export function AcademicScheduleModal({
                                   <span>{isShift ? '🔀' : (isPureShort ? '⏰' : (hasOverrides ? '🔗' : '🔄'))}</span>
                                   <span className="truncate">{desc}</span>
                                 </button>
-                                <button
-                                  type="button"
-                                  onClick={(eBtn) => {
-                                    eBtn.stopPropagation();
-                                    if (window.confirm(`'${fullDesc}' 일정을 삭제하시겠습니까?`)) {
-                                      if (editingScheduleId?.id === s.id) handleCancelEditMode();
-                                      handleDeleteSpecialDay(s.id);
-                                    }
-                                  }}
-                                  className={cn(
-                                    "ml-1 text-xs px-1 hover:text-rose-600 cursor-pointer",
-                                    isEditing ? "text-white/80" : "text-slate-400"
+                                <div className="flex items-center gap-1 shrink-0">
+                                  {Boolean(s.shortenedPeriods && (isSwap || hasOverrides)) && (
+                                    <>
+                                      <button
+                                        type="button"
+                                        onClick={(eBtn) => {
+                                          eBtn.stopPropagation();
+                                          handleCancelEditMode();
+                                          handleClearSpecialDayPart(s.id, 'swap');
+                                        }}
+                                        className={cn(
+                                          "text-[10px] px-1 rounded hover:bg-slate-100 cursor-pointer",
+                                          isEditing ? "text-white/90 hover:text-slate-900" : "text-slate-500"
+                                        )}
+                                        title="요일대체/교시변형만 해제"
+                                      >
+                                        대체해제
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={(eBtn) => {
+                                          eBtn.stopPropagation();
+                                          handleCancelEditMode();
+                                          handleClearSpecialDayPart(s.id, 'shortened');
+                                        }}
+                                        className={cn(
+                                          "text-[10px] px-1 rounded hover:bg-slate-100 cursor-pointer",
+                                          isEditing ? "text-white/90 hover:text-slate-900" : "text-slate-500"
+                                        )}
+                                        title="단축수업만 해제"
+                                      >
+                                        단축해제
+                                      </button>
+                                    </>
                                   )}
-                                  title="삭제"
-                                >
-                                  ×
-                                </button>
+                                  <button
+                                    type="button"
+                                    onClick={(eBtn) => {
+                                      eBtn.stopPropagation();
+                                      if (window.confirm(`'${fullDesc}' 일정을 삭제하시겠습니까?`)) {
+                                        if (editingScheduleId?.id === s.id) handleCancelEditMode();
+                                        handleDeleteSpecialDay(s.id);
+                                      }
+                                    }}
+                                    className={cn(
+                                      "ml-0.5 text-xs px-1 hover:text-rose-600 cursor-pointer",
+                                      isEditing ? "text-white/80" : "text-slate-400"
+                                    )}
+                                    title="삭제"
+                                  >
+                                    ×
+                                  </button>
+                                </div>
                               </div>
                             );
                           })}

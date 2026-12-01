@@ -1,7 +1,12 @@
 import type { TeacherTimetableSummary } from '@/lib/timetable/parser';
 import type { SubstituteApplication } from '@/lib/substitute/types';
 import type { AcademicCalendarConfig } from '@/lib/substitute/event-types';
-import { getSpecialDaySchedule } from '@/lib/substitute/event-helper';
+import {
+  getSpecialDaySchedule,
+  getVacationForDate,
+  getEventsForSlot,
+  getExamSlotInfo,
+} from '@/lib/substitute/event-helper';
 
 export function getEffectiveTeacherSlot(
   teacher: TeacherTimetableSummary | undefined,
@@ -19,10 +24,17 @@ export function getEffectiveTeacherSlot(
   isExchangeOut?: boolean;
   isTeachingSub?: boolean;
   isAbsenceSub?: boolean;
+  isVacation?: boolean;
+  isExamRunning?: boolean;
+  isTeacherEvent?: boolean;
   partnerTeacher?: string;
   status?: 'approved' | 'submitted';
 } {
   if (!teacher) return { hasClass: false };
+
+  if (calendarConfig && getVacationForDate(dateStr, calendarConfig)) {
+    return { hasClass: false, isVacation: true };
+  }
 
   const specialDay = calendarConfig ? getSpecialDaySchedule(dateStr, calendarConfig) : null;
   const effectiveDayKey = specialDay ? specialDay.targetDayOfWeek : dayOfWeek;
@@ -35,6 +47,33 @@ export function getEffectiveTeacherSlot(
   );
   if (specialDay?.shortenedPeriods && period > specialDay.shortenedPeriods) {
     hasRegularClass = false;
+  }
+
+  if (calendarConfig) {
+    const teacherEvents = getEventsForSlot(dateStr, period, undefined, teacher.teacherName, calendarConfig);
+    if (teacherEvents.length > 0) {
+      return {
+        hasClass: true,
+        subjectName: teacherEvents[0].title || '학교행사',
+        classCode: regularSlot?.classCode,
+        deptName: regularSlot?.deptName,
+        isTeacherEvent: true,
+      };
+    }
+
+    const examInfo = getExamSlotInfo(dateStr, period, regularSlot?.classCode, calendarConfig);
+    if (examInfo?.isExamRunning) {
+      return {
+        hasClass: true,
+        subjectName: examInfo.exam.name || '지필평가',
+        classCode: regularSlot?.classCode,
+        deptName: regularSlot?.deptName,
+        isExamRunning: true,
+      };
+    }
+    if (examInfo?.isDismissed) {
+      hasRegularClass = false;
+    }
   }
 
   const teacherName = teacher.teacherName;

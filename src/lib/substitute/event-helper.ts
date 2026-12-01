@@ -14,14 +14,24 @@ import {
 import { SemesterWeek } from './validator';
 
 /**
+ * 특정 일자에 속하는 모든 지필평가/시험 기간 조회
+ */
+export function getExamPeriodsForDate(
+  dateStr: string,
+  config: AcademicCalendarConfig = DEFAULT_ACADEMIC_CALENDAR_2026_2
+): ExamPeriod[] {
+  if (!dateStr || !config.examPeriods) return [];
+  return config.examPeriods.filter(e => dateStr >= e.startDate && dateStr <= e.endDate);
+}
+
+/**
  * 특정 일자가 지필평가/시험 기간에 속하는지 검사
  */
 export function getExamPeriodForDate(
   dateStr: string,
   config: AcademicCalendarConfig = DEFAULT_ACADEMIC_CALENDAR_2026_2
 ): ExamPeriod | null {
-  if (!dateStr || !config.examPeriods) return null;
-  return config.examPeriods.find(e => dateStr >= e.startDate && dateStr <= e.endDate) || null;
+  return getExamPeriodsForDate(dateStr, config)[0] || null;
 }
 
 /**
@@ -34,8 +44,8 @@ export function getExamSlotInfo(
   classCode?: string,
   config: AcademicCalendarConfig = DEFAULT_ACADEMIC_CALENDAR_2026_2
 ): { isExamPeriod: boolean; isExamRunning: boolean; isDismissed: boolean; exam: ExamPeriod } | null {
-  const exam = getExamPeriodForDate(dateStr, config);
-  if (!exam) return null;
+  const exams = getExamPeriodsForDate(dateStr, config);
+  if (exams.length === 0) return null;
 
   // 학반 학년 검사 (특정 학년만 시험인 경우)
   let grade = 0;
@@ -44,11 +54,12 @@ export function getExamSlotInfo(
     if (match) grade = parseInt(match[0], 10);
   }
 
-  if (grade > 0 && exam.targetGrades && exam.targetGrades.length > 0) {
-    if (!exam.targetGrades.includes(grade)) {
-      return null;
-    }
-  }
+  const matchedExam = grade > 0
+    ? exams.find(e => !e.targetGrades || e.targetGrades.length === 0 || e.targetGrades.includes(grade))
+    : exams[0];
+
+  if (!matchedExam) return null;
+  const exam = matchedExam;
 
   // 🌟 일자별 개별 교시 설정 조회
   const daily = exam.dailySchedules?.find(d => d.date === dateStr);
@@ -571,25 +582,32 @@ export async function exportScheduleToExcel(config: AcademicCalendarConfig, file
   config.specialDaySchedules?.forEach(s => {
     const hasOverrides = Boolean(s.periodOverrides && Object.keys(s.periodOverrides).length > 0);
     const isShift = Boolean(s.periodOverrides && s.periodOverrides[1] === 2 && s.periodOverrides[6] === 7);
+    const origDay = s.originalDayOfWeek || '';
+    const isSwap = Boolean(s.targetDayOfWeek && (!origDay || s.targetDayOfWeek !== origDay));
+    const hasShortened = Boolean(s.shortenedPeriods);
 
     let category = '대체요일';
-    let detailNote = `${s.originalDayOfWeek || '당일'}요일 ➔ ${s.targetDayOfWeek}요일 시간표`;
+    let detailNote = `${origDay || '당일'}요일 ➔ ${s.targetDayOfWeek}요일 시간표`;
     let title = s.description || `${s.targetDayOfWeek}요일 시간표 대체`;
 
     if (isShift) {
       category = '시수확보대체';
-      detailNote = `${s.targetDayOfWeek}요일 2~7교시 ➔ 당일 1~6교시 배정${s.shortenedPeriods ? ` (${s.shortenedPeriods}교시 단축)` : ''}`;
+      detailNote = `${s.targetDayOfWeek}요일 2~7교시 ➔ 당일 1~6교시 배정${hasShortened ? ` (${s.shortenedPeriods}교시 단축)` : ''}`;
       title = s.description || `${s.targetDayOfWeek}요일 2~7교시 시수확보 대체`;
-    } else if (s.shortenedPeriods) {
+    } else if (hasShortened && !isSwap && !hasOverrides) {
       category = '단축수업';
       detailNote = `${s.shortenedPeriods}교시 단축수업 운영`;
       title = s.description || `${s.shortenedPeriods}교시 단축운영`;
     } else if (hasOverrides && s.periodOverrides) {
       const targetP = Number(Object.keys(s.periodOverrides)[0]) || 6;
       const srcP = Number(s.periodOverrides[targetP]) || 5;
-      category = '교시연속(블록)';
-      detailNote = `[연속수업] ${srcP}교시 수업 ➔ ${targetP}교시 복제`;
+      category = hasShortened ? '교시연속+단축' : '교시연속(블록)';
+      detailNote = `[연속수업] ${srcP}교시 수업 ➔ ${targetP}교시 복제${hasShortened ? ` (${s.shortenedPeriods}교시 단축)` : ''}`;
       title = s.description || `${srcP}~${targetP}교시 연속/중복 진행`;
+    } else if (isSwap && hasShortened) {
+      category = '대체+단축';
+      detailNote = `${origDay || '당일'}요일 ➔ ${s.targetDayOfWeek}요일 시간표 (${s.shortenedPeriods}교시 단축)`;
+      title = s.description || `${s.targetDayOfWeek}요일 대체 + ${s.shortenedPeriods}교시 단축`;
     }
 
     rows.push({
@@ -651,4 +669,50 @@ export async function exportScheduleToExcel(config: AcademicCalendarConfig, file
   const workbook = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(workbook, worksheet, '학사일정');
   XLSX.writeFile(workbook, filename);
+}
+
+/**
+ * 동일 날짜 SpecialDaySchedule 병합 헬퍼 (엑셀 일괄 업로드 및 다중 설정 병합용)
+ */
+export function mergeSpecialDayScheduleList(
+  existingList: SpecialDaySchedule[],
+  incomingList: SpecialDaySchedule[]
+): SpecialDaySchedule[] {
+  const byDate = new Map<string, SpecialDaySchedule>();
+  for (const item of existingList) {
+    byDate.set(item.date, item);
+  }
+  for (const inc of incomingList) {
+    const prev = byDate.get(inc.date);
+    if (!prev) {
+      byDate.set(inc.date, inc);
+      continue;
+    }
+    const origDay = inc.originalDayOfWeek || prev.originalDayOfWeek;
+    const prevHasSwap = Boolean(prev.targetDayOfWeek && origDay && prev.targetDayOfWeek !== origDay);
+    const incHasSwap = Boolean(inc.targetDayOfWeek && origDay && inc.targetDayOfWeek !== origDay);
+    const targetDayOfWeek = incHasSwap
+      ? inc.targetDayOfWeek
+      : (prevHasSwap ? prev.targetDayOfWeek : (inc.targetDayOfWeek || prev.targetDayOfWeek));
+    const periodOverrides =
+      inc.periodOverrides && Object.keys(inc.periodOverrides).length > 0
+        ? inc.periodOverrides
+        : prev.periodOverrides;
+    const shortenedPeriods = inc.shortenedPeriods ?? prev.shortenedPeriods;
+    const description = [prev.description, inc.description]
+      .filter((d, idx, arr) => d && arr.indexOf(d) === idx)
+      .join(' + ');
+
+    byDate.set(inc.date, {
+      ...prev,
+      ...inc,
+      id: prev.id,
+      originalDayOfWeek: origDay,
+      targetDayOfWeek,
+      periodOverrides,
+      shortenedPeriods,
+      description: description || inc.description || prev.description,
+    });
+  }
+  return Array.from(byDate.values()).sort((a, b) => a.date.localeCompare(b.date));
 }
