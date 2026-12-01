@@ -42,7 +42,8 @@ function computeTimelineBarMetrics(
   timelineStart: Date,
   timelineEnd: Date,
   totalDays: number,
-  minWidth: number
+  minWidth: number,
+  todayStr: string
 ) {
   let startPct = 0;
   let endPct = 100;
@@ -117,6 +118,8 @@ function computeTimelineBarMetrics(
       : 100;
   const conversionRatio = 100 - trainingRatio;
 
+  const isTrainingCompleted = isConverted && Boolean(r.end_date && r.end_date < todayStr);
+
   return {
     startPct,
     endPct,
@@ -127,6 +130,7 @@ function computeTimelineBarMetrics(
     trainEndDateFormatted,
     convDateFormatted,
     hasGap,
+    isTrainingCompleted,
     barWidthPct,
     trainingWidthPct,
     conversionWidthPct,
@@ -1109,12 +1113,13 @@ export function FieldTrainingClient({
                                     trainEndDateFormatted,
                                     convDateFormatted,
                                     hasGap,
+                                    isTrainingCompleted,
                                     barWidthPct,
                                     trainingWidthPct,
                                     conversionWidthPct,
                                     trainingRatio,
                                     conversionRatio,
-                                  } = computeTimelineBarMetrics(r, timelineStart, timelineEnd, totalDays, 2);
+                                  } = computeTimelineBarMetrics(r, timelineStart, timelineEnd, totalDays, 2, todayStr);
                                   const effectiveStatus = getEffectiveRecordStatus(r, todayStr);
 
                                   return (
@@ -1126,10 +1131,15 @@ export function FieldTrainingClient({
                                               onClick={() => handleOpenModal(s)}
                                               className="absolute inset-y-1 left-0 right-0 cursor-pointer group/bar"
                                             >
-                                              {/* 좌측 녹색 현장실습 구간 (start_date ~ end_date) */}
+                                              {/* 좌측 현장실습 구간 (start_date ~ end_date) */}
                                               <div
                                                 style={{ left: `${startPct}%`, width: `${trainingWidthPct}%` }}
-                                                className="absolute top-0 bottom-0 rounded-lg bg-emerald-600 border border-emerald-500 text-white flex items-center justify-between px-2.5 shadow-sm overflow-hidden"
+                                                className={cn(
+                                                  "absolute top-0 bottom-0 rounded-lg border text-white flex items-center justify-between px-2.5 shadow-sm overflow-hidden",
+                                                  isTrainingCompleted
+                                                    ? "bg-indigo-600 border-indigo-500"
+                                                    : "bg-emerald-600 border-emerald-500"
+                                                )}
                                                 title={`현장실습 기간 (${startDateFormatted}~${trainEndDateFormatted})`}
                                               >
                                                 <div className="flex items-center gap-1.5 min-w-0">
@@ -1198,10 +1208,13 @@ export function FieldTrainingClient({
                                             {isConverted ? (
                                               /* [채용전환 전용 투톤 막대]: 좌측 녹색(현장실습) + 우측 보라색(채용전환) */
                                               <div className="flex w-full h-full text-xs font-extrabold">
-                                                {/* 좌측 녹색 현장실습 구간 */}
+                                                {/* 좌측 현장실습 구간 */}
                                                 <div 
                                                   style={{ width: `${trainingRatio}%` }}
-                                                  className="bg-emerald-600 text-white flex items-center justify-between px-2.5 border-r-2 border-white/90 shrink-0 min-w-0 overflow-hidden"
+                                                  className={cn(
+                                                    "text-white flex items-center justify-between px-2.5 border-r-2 border-white/90 shrink-0 min-w-0 overflow-hidden",
+                                                    isTrainingCompleted ? "bg-indigo-600" : "bg-emerald-600"
+                                                  )}
                                                   title="현장실습 기간"
                                                 >
                                                   <div className="flex items-center gap-1.5 min-w-0">
@@ -1434,12 +1447,13 @@ export function FieldTrainingClient({
                                   startPct,
                                   convPct,
                                   hasGap,
+                                  isTrainingCompleted,
                                   barWidthPct: widthPct,
                                   trainingWidthPct,
                                   conversionWidthPct,
                                   trainingRatio,
                                   conversionRatio,
-                                } = computeTimelineBarMetrics(r, timelineStart, timelineEnd, totalDays, 4);
+                                } = computeTimelineBarMetrics(r, timelineStart, timelineEnd, totalDays, 4, todayStr);
                                 const effectiveStatus = getEffectiveRecordStatus(r, todayStr);
 
                                 return isConverted ? (
@@ -1447,7 +1461,12 @@ export function FieldTrainingClient({
                                     <div key={r.id} className="absolute inset-y-0.5 left-0 right-0">
                                       <div
                                         style={{ left: `${startPct}%`, width: `${trainingWidthPct}%` }}
-                                        className="absolute top-0 bottom-0 rounded-lg bg-emerald-600 border border-emerald-500 px-1.5 flex items-center justify-between text-[10px] font-black text-white shadow-2xs overflow-hidden"
+                                        className={cn(
+                                          "absolute top-0 bottom-0 rounded-lg border px-1.5 flex items-center justify-between text-[10px] font-black text-white shadow-2xs overflow-hidden",
+                                          isTrainingCompleted
+                                            ? "bg-indigo-600 border-indigo-500"
+                                            : "bg-emerald-600 border-emerald-500"
+                                        )}
                                       >
                                         <span className="truncate">{r.company}</span>
                                       </div>
@@ -1477,7 +1496,7 @@ export function FieldTrainingClient({
                                     style={{ left: `${startPct}%`, width: `${widthPct}%` }}
                                     className="absolute top-0.5 bottom-0.5 rounded-lg flex items-stretch text-[10px] font-black text-white shadow-2xs overflow-hidden border border-purple-400"
                                   >
-                                    <div style={{ width: `${trainingRatio}%` }} className="bg-emerald-600 px-1.5 flex items-center justify-between border-r border-white/80 shrink-0 min-w-0 overflow-hidden">
+                                    <div style={{ width: `${trainingRatio}%` }} className={cn("px-1.5 flex items-center justify-between border-r border-white/80 shrink-0 min-w-0 overflow-hidden", isTrainingCompleted ? "bg-indigo-600" : "bg-emerald-600")}>
                                       <span className="truncate">{r.company}</span>
                                     </div>
                                     <div style={{ width: `${conversionRatio}%` }} className="bg-purple-600 px-1 flex items-center justify-between shrink-0 min-w-0 overflow-hidden flex-1">
@@ -1657,12 +1676,13 @@ export function FieldTrainingClient({
                                     trainEndDateFormatted,
                                     convDateFormatted,
                                     hasGap,
+                                    isTrainingCompleted,
                                     barWidthPct,
                                     trainingWidthPct,
                                     conversionWidthPct,
                                     trainingRatio,
                                     conversionRatio,
-                                  } = computeTimelineBarMetrics(r, timelineStart, timelineEnd, totalDays, 6);
+                                  } = computeTimelineBarMetrics(r, timelineStart, timelineEnd, totalDays, 6, todayStr);
                                   const effectiveStatus = getEffectiveRecordStatus(r, todayStr);
 
                                   return isConverted ? (
@@ -1670,7 +1690,12 @@ export function FieldTrainingClient({
                                       <div key={r.id || r.training_order} className="absolute inset-y-1 left-0 right-0 z-10">
                                         <div
                                           style={{ left: `${startPct}%`, width: `${trainingWidthPct}%` }}
-                                          className="absolute top-0 bottom-0 rounded-lg bg-emerald-600 border border-emerald-500 text-white flex items-center px-1 shadow-sm overflow-hidden"
+                                          className={cn(
+                                            "absolute top-0 bottom-0 rounded-lg border text-white flex items-center px-1 shadow-sm overflow-hidden",
+                                            isTrainingCompleted
+                                              ? "bg-indigo-600 border-indigo-500"
+                                              : "bg-emerald-600 border-emerald-500"
+                                          )}
                                           title={`[${r.training_order}차 실습] ${r.company || '업체미지정'} (실습: ${startDateFormatted}~${trainEndDateFormatted})`}
                                         >
                                           <span className="text-[9px] sm:text-[10px] font-black tracking-tight truncate">
@@ -1705,7 +1730,10 @@ export function FieldTrainingClient({
                                     >
                                       <div 
                                         style={{ width: `${trainingRatio}%` }}
-                                        className="bg-emerald-600 text-white flex items-center px-1 border-r border-white/80 shrink-0 min-w-0 overflow-hidden"
+                                        className={cn(
+                                          "text-white flex items-center px-1 border-r border-white/80 shrink-0 min-w-0 overflow-hidden",
+                                          isTrainingCompleted ? "bg-indigo-600" : "bg-emerald-600"
+                                        )}
                                       >
                                         <span className="text-[9px] sm:text-[10px] font-black tracking-tight truncate">
                                           {r.company} ({startDateFormatted}~{trainEndDateFormatted || convDateFormatted || endDateFormatted})
