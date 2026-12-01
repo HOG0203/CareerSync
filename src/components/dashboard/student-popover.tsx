@@ -41,6 +41,7 @@ import { EmploymentHistoryModal } from '@/app/(dashboard)/students/employment-hi
 
 import { useIsMobile } from '@/hooks/use-mobile';
 import { useToast } from '@/hooks/use-toast';
+import { normalizeDate } from '@/lib/student-training';
 
 interface StudentPopoverProps {
   student: StudentEmploymentData;
@@ -349,6 +350,34 @@ export function StudentPopover({
     const sorted = [...currentTrainingRecords].sort((a, b) => (b.training_order || 0) - (a.training_order || 0));
     return sorted[0];
   }, [currentTrainingRecords]);
+
+  const trainingStatusDisplay = React.useMemo(() => {
+    const rawStatus =
+      latestRecord?.hiring_status ||
+      (student.is_hiring_conversion === 'O'
+        ? '채용전환'
+        : student.is_returned === 'O'
+          ? '복교'
+          : student.has_field_training === 'O'
+            ? '현장실습'
+            : '-');
+    const isConverted = rawStatus === '채용전환' || student.is_hiring_conversion === 'O';
+    const isReturned = rawStatus === '복교' || student.is_returned === 'O';
+
+    const endDateStr = normalizeDate(latestRecord?.end_date || student.end_date);
+    const now = new Date();
+    const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    const isEndDatePassed = Boolean(endDateStr && endDateStr < todayStr);
+
+    if (!isConverted && !isReturned && rawStatus !== '-' && isEndDatePassed) {
+      return { label: '실습종료', colorClass: 'text-slate-600' };
+    }
+
+    return {
+      label: rawStatus,
+      colorClass: isConverted ? 'text-blue-600' : isReturned ? 'text-rose-600' : 'text-emerald-700',
+    };
+  }, [latestRecord, student.end_date, student.has_field_training, student.is_hiring_conversion, student.is_returned]);
 
   const handleUpdateRecords = (studentId: string, updatedRecords: any[]) => {
     setCurrentTrainingRecords(updatedRecords);
@@ -852,9 +881,8 @@ export function StudentPopover({
             <div className="grid grid-cols-2 gap-x-3 text-[10px]">
               <p className="flex justify-between"><span className="text-slate-400">실습내용</span> <span className={cn(
                 "font-black text-right",
-                latestRecord?.hiring_status === '채용전환' || student.is_hiring_conversion === 'O' ? "text-blue-600" : 
-                latestRecord?.hiring_status === '복교' || student.is_returned === 'O' ? "text-rose-600" : "text-emerald-700"
-              )}>{latestRecord?.hiring_status || (student.is_hiring_conversion === 'O' ? '채용전환' : student.is_returned === 'O' ? '복교' : student.has_field_training === 'O' ? '현장실습' : '-')}</span></p>
+                trainingStatusDisplay.colorClass
+              )}>{trainingStatusDisplay.label}</span></p>
               <p className="flex justify-between"><span className="text-slate-400 pl-2">지원금</span> <span className="font-bold text-slate-700">{latestRecord?.stipend_status || student.training_stipend_status || '-'}</span></p>
             </div>
             <div className="pt-1 border-t border-emerald-100 mt-1 space-y-1">
