@@ -244,7 +244,7 @@ export async function getFilteredStudentData(
         order: row.employment_order || list.length + 1,
         company: row.company || '',
         company_type: row.company_type || '미지정',
-        business_type: row.business_type || '채용진행중',
+        business_type: row.business_type || '',
         is_primary: Boolean(row.is_primary),
       });
       empHistoriesByStudent.set(row.student_id, list);
@@ -592,7 +592,7 @@ async function fetchMiddleSchoolEmploymentData(): Promise<StudentEmploymentData[
         order: row.employment_order || list.length + 1,
         company: row.company || '',
         company_type: row.company_type || '미지정',
-        business_type: row.business_type || '채용진행중',
+        business_type: row.business_type || '',
         is_primary: Boolean(row.is_primary),
       });
       empHistMap.set(row.student_id, list);

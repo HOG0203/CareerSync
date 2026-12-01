@@ -54,7 +54,7 @@ export function normalizeEmploymentHistoryRecords(
       order: idx + 1,
       company: (r.company || '').trim(),
       company_type: (r.company_type || '').trim() || '미지정',
-      business_type: (r.business_type || '').trim() || '채용진행중',
+      business_type: r.business_type === undefined ? '채용진행중' : (r.business_type || '').trim(),
       is_primary: Boolean(r.is_primary),
     }));
 
@@ -139,7 +139,7 @@ export async function syncStudentEmploymentSummary(
       primary.company_type && primary.company_type !== '미지정'
         ? primary.company_type
         : null;
-    payload.business_type = primary.business_type || '채용진행중';
+    payload.business_type = primary.business_type ? primary.business_type : null;
   } else {
     payload.company = null;
     payload.company_type = null;
@@ -192,7 +192,7 @@ export async function fetchStudentEmploymentHistories(
         order: row.employment_order || idx + 1,
         company: row.company || '',
         company_type: row.company_type || '미지정',
-        business_type: row.business_type || '채용진행중',
+        business_type: row.business_type || '',
         is_primary: Boolean(row.is_primary),
       }));
     }
@@ -274,7 +274,7 @@ export async function replaceStudentEmploymentHistories(
       company: item.company,
       company_type:
         item.company_type && item.company_type !== '미지정' ? item.company_type : null,
-      business_type: item.business_type || '채용진행중',
+      business_type: item.business_type ? item.business_type : null,
       is_primary: Boolean(item.is_primary),
       updated_at: new Date().toISOString(),
     }));
@@ -331,7 +331,7 @@ export async function syncSingleEmploymentFieldToHistory(
         if (field === 'company_type') {
           return { ...item, company_type: trimmed || '미지정' };
         }
-        return { ...item, business_type: trimmed || '채용진행중' };
+        return { ...item, business_type: trimmed };
       })
       .filter((item) => item.company.trim() !== '');
 
