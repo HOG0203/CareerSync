@@ -37,6 +37,104 @@ function getEffectiveRecordStatus(r: any, todayStr: string): 'upcoming' | 'ongoi
   return 'ongoing';
 }
 
+function computeTimelineBarMetrics(
+  r: any,
+  timelineStart: Date,
+  timelineEnd: Date,
+  totalDays: number,
+  minWidth: number
+) {
+  let startPct = 0;
+  let endPct = 100;
+  let trainEndPct = 100;
+  let convPct = 100;
+  let startDateFormatted = '';
+  let endDateFormatted = '';
+  let trainEndDateFormatted = '';
+  let convDateFormatted = '';
+
+  const toPct = (d: Date) => {
+    if (isBefore(d, timelineStart)) return 0;
+    if (isAfter(d, timelineEnd)) return 100;
+    return Math.min(100, Math.max(0, (differenceInDays(d, timelineStart) / totalDays) * 100));
+  };
+
+  if (r.start_date) {
+    const sDate = parseISO(r.start_date);
+    if (isValid(sDate)) {
+      startDateFormatted = format(sDate, 'MM.dd');
+      startPct = toPct(sDate);
+    }
+  }
+
+  const isConverted = r.hiring_status === '채용전환';
+  if (isConverted) {
+    endPct = 100;
+    endDateFormatted = '졸업';
+
+    if (r.end_date) {
+      const eDate = parseISO(r.end_date);
+      if (isValid(eDate)) {
+        trainEndDateFormatted = format(eDate, 'MM.dd');
+        trainEndPct = Math.max(startPct, toPct(eDate));
+      }
+    }
+
+    const convDateStr = r.conversion_date || r.end_date;
+    if (convDateStr) {
+      const cDate = parseISO(convDateStr);
+      if (isValid(cDate)) {
+        convDateFormatted = format(cDate, 'MM.dd');
+        convPct = Math.max(startPct, toPct(cDate));
+      } else {
+        convPct = Math.min(100, startPct + 35);
+      }
+    } else {
+      convPct = Math.min(100, startPct + 35);
+    }
+
+    if (!r.end_date) {
+      trainEndPct = convPct;
+      trainEndDateFormatted = convDateFormatted;
+    }
+  } else if (r.end_date) {
+    const eDate = parseISO(r.end_date);
+    if (isValid(eDate)) {
+      endDateFormatted = format(eDate, 'MM.dd');
+      endPct = toPct(eDate);
+    }
+  }
+
+  const hasGap =
+    isConverted &&
+    Boolean(r.end_date && r.conversion_date && r.conversion_date > r.end_date && convPct > trainEndPct);
+  const barWidthPct = Math.max(minWidth, endPct - startPct);
+  const trainingWidthPct = Math.max(minWidth, trainEndPct - startPct);
+  const conversionWidthPct = Math.max(minWidth, 100 - convPct);
+  const trainingRatio =
+    isConverted && barWidthPct > 0
+      ? Math.min(90, Math.max(15, ((trainEndPct - startPct) / barWidthPct) * 100))
+      : 100;
+  const conversionRatio = 100 - trainingRatio;
+
+  return {
+    startPct,
+    endPct,
+    trainEndPct,
+    convPct,
+    startDateFormatted,
+    endDateFormatted,
+    trainEndDateFormatted,
+    convDateFormatted,
+    hasGap,
+    barWidthPct,
+    trainingWidthPct,
+    conversionWidthPct,
+    trainingRatio,
+    conversionRatio,
+  };
+}
+
 import * as React from 'react';
 import { 
   Calendar, 
@@ -1000,66 +1098,84 @@ export function FieldTrainingClient({
                             ) : (
                               <div className="relative z-10 px-1 py-0.5 w-full h-9 sm:h-10">
                                 {records.map((r: any) => {
-                                  let startPct = 0;
-                                  let endPct = 100;
-                                  let convPct = 0;
-                                  let startDateFormatted = '';
-                                  let endDateFormatted = '';
-                                  let convDateFormatted = '';
-
                                   const isConverted = r.hiring_status === '채용전환';
                                   const isReturned = r.hiring_status === '복교';
-
-                                  if (r.start_date) {
-                                    const sDate = parseISO(r.start_date);
-                                    if (isValid(sDate)) {
-                                      startDateFormatted = format(sDate, 'MM.dd');
-                                      if (isBefore(sDate, timelineStart)) startPct = 0;
-                                      else if (isAfter(sDate, timelineEnd)) startPct = 100;
-                                      else startPct = Math.min(100, Math.max(0, (differenceInDays(sDate, timelineStart) / totalDays) * 100));
-                                    }
-                                  }
-
-                                  if (isConverted) {
-                                    endPct = 100; // 졸업(익년 2월)까지 연장
-                                    endDateFormatted = '졸업';
-
-                                    const convDateStr = r.conversion_date || r.end_date;
-                                    if (convDateStr) {
-                                      const cDate = parseISO(convDateStr);
-                                      if (isValid(cDate)) {
-                                        convDateFormatted = format(cDate, 'MM.dd');
-                                        if (isBefore(cDate, timelineStart)) convPct = startPct;
-                                        else if (isAfter(cDate, timelineEnd)) convPct = 100;
-                                        else convPct = Math.min(100, Math.max(startPct, (differenceInDays(cDate, timelineStart) / totalDays) * 100));
-                                      } else {
-                                        convPct = Math.min(100, startPct + 35);
-                                      }
-                                    } else {
-                                      convPct = Math.min(100, startPct + 35);
-                                    }
-                                  } else if (r.end_date) {
-                                    const eDate = parseISO(r.end_date);
-                                    if (isValid(eDate)) {
-                                      endDateFormatted = format(eDate, 'MM.dd');
-                                      if (isBefore(eDate, timelineStart)) endPct = 0;
-                                      else if (isAfter(eDate, timelineEnd)) endPct = 100;
-                                      else endPct = Math.min(100, Math.max(0, (differenceInDays(eDate, timelineStart) / totalDays) * 100));
-                                    }
-                                  }
-
-                                   const barWidthPct = Math.max(2, endPct - startPct);
-                                  // 채용전환 투톤 분할 비율 계산 (녹색 실습구간 vs 보라색 채용전환구간)
-                                  const trainingRatio = isConverted && barWidthPct > 0 
-                                    ? Math.min(90, Math.max(15, ((convPct - startPct) / barWidthPct) * 100)) 
-                                    : 100;
-                                  const conversionRatio = 100 - trainingRatio;
+                                  const {
+                                    startPct,
+                                    convPct,
+                                    trainEndPct,
+                                    startDateFormatted,
+                                    endDateFormatted,
+                                    trainEndDateFormatted,
+                                    convDateFormatted,
+                                    hasGap,
+                                    barWidthPct,
+                                    trainingWidthPct,
+                                    conversionWidthPct,
+                                    trainingRatio,
+                                    conversionRatio,
+                                  } = computeTimelineBarMetrics(r, timelineStart, timelineEnd, totalDays, 2);
                                   const effectiveStatus = getEffectiveRecordStatus(r, todayStr);
 
                                   return (
                                     <TooltipProvider key={r.id || r.training_order}>
                                       <Tooltip delayDuration={100}>
                                         <TooltipTrigger asChild>
+                                          {hasGap ? (
+                                            <div
+                                              onClick={() => handleOpenModal(s)}
+                                              className="absolute inset-y-1 left-0 right-0 cursor-pointer group/bar"
+                                            >
+                                              {/* 좌측 녹색 현장실습 구간 (start_date ~ end_date) */}
+                                              <div
+                                                style={{ left: `${startPct}%`, width: `${trainingWidthPct}%` }}
+                                                className="absolute top-0 bottom-0 rounded-lg bg-emerald-600 border border-emerald-500 text-white flex items-center justify-between px-2.5 shadow-sm overflow-hidden"
+                                                title={`현장실습 기간 (${startDateFormatted}~${trainEndDateFormatted})`}
+                                              >
+                                                <div className="flex items-center gap-1.5 min-w-0">
+                                                  <span className="bg-black/25 text-white text-[10px] px-1.5 py-0.2 rounded font-black shrink-0">
+                                                    {r.training_order}차 실습
+                                                  </span>
+                                                  <span className="truncate text-xs font-black">{r.company || '업체미입력'}</span>
+                                                </div>
+                                                <span className="text-xs font-mono font-extrabold text-white shrink-0 ml-1.5 tracking-tight">
+                                                  {startDateFormatted}~{trainEndDateFormatted}
+                                                </span>
+                                              </div>
+
+                                              {/* 중간 공백 연결선 (end_date ~ conversion_date) */}
+                                              {convPct > startPct + trainingWidthPct && (
+                                                <div
+                                                  style={{
+                                                    left: `${startPct + trainingWidthPct}%`,
+                                                    width: `${convPct - (startPct + trainingWidthPct)}%`,
+                                                  }}
+                                                  className="absolute top-1/2 -translate-y-1/2 border-t-2 border-dashed border-purple-300 pointer-events-none"
+                                                />
+                                              )}
+
+                                              {/* 우측 보라색 채용전환 구간 (conversion_date ~ 졸업) */}
+                                              <div
+                                                style={{ left: `${convPct}%`, width: `${conversionWidthPct}%` }}
+                                                className="absolute top-0 bottom-0 rounded-lg bg-purple-600 border border-purple-400/80 text-white flex items-center justify-between px-2.5 shadow-sm overflow-hidden"
+                                                title={`채용전환 근무 기간 (${convDateFormatted}~졸업)`}
+                                              >
+                                                <div className="flex items-center gap-1.5 min-w-0">
+                                                  <span className="bg-white/20 text-purple-100 text-[10px] px-1.5 py-0.2 rounded-full font-black shrink-0">
+                                                    ✨ 채용전환
+                                                  </span>
+                                                  <span className="text-xs font-mono font-extrabold text-purple-50 truncate tracking-tight">
+                                                    ({convDateFormatted}~졸업)
+                                                  </span>
+                                                </div>
+                                                {r.stipend_status === 'O' && (
+                                                  <span className="bg-white/20 text-white text-[9px] px-1.5 py-0.2 rounded font-black shrink-0">
+                                                    지원금O
+                                                  </span>
+                                                )}
+                                              </div>
+                                            </div>
+                                          ) : (
                                           <div
                                             onClick={() => handleOpenModal(s)}
                                             className={cn(
@@ -1095,7 +1211,7 @@ export function FieldTrainingClient({
                                                     <span className="truncate text-xs font-black">{r.company || '업체미입력'}</span>
                                                   </div>
                                                   <span className="text-xs font-mono font-extrabold text-white shrink-0 ml-1.5 tracking-tight">
-                                                    {startDateFormatted}~{convDateFormatted || endDateFormatted}
+                                                    {startDateFormatted}~{trainEndDateFormatted || convDateFormatted || endDateFormatted}
                                                   </span>
                                                 </div>
 
@@ -1144,6 +1260,7 @@ export function FieldTrainingClient({
                                               </div>
                                             )}
                                           </div>
+                                          )}
                                         </TooltipTrigger>
                                         <TooltipContent side="bottom" sideOffset={6} className="bg-slate-900 text-white border-slate-700 text-xs p-3.5 space-y-2 rounded-xl shadow-2xl z-[9999] max-w-sm">
                                           <div className="flex items-center justify-between gap-2 border-b border-slate-700/80 pb-2">
@@ -1310,40 +1427,50 @@ export function FieldTrainingClient({
                           ) : (
                             <div className="relative z-10 w-full h-8">
                               {records.map((r: any) => {
-                                let startPct = 0;
-                                let endPct = 100;
-                                let convPct = 0;
-                                
                                 const isConverted = r.hiring_status === '채용전환';
                                 const isReturned = r.hiring_status === '복교';
                                 const isStipendDone = r.stipend_status === 'O';
-
-                                if (r.start_date) {
-                                  const d = parseISO(r.start_date);
-                                  if (isValid(d)) startPct = Math.min(100, Math.max(0, (differenceInDays(d, timelineStart) / totalDays) * 100));
-                                }
-                                if (isConverted) {
-                                  endPct = 100;
-                                  if (r.conversion_date) {
-                                    const cDate = parseISO(r.conversion_date);
-                                    if (isValid(cDate)) convPct = Math.min(100, Math.max(0, (differenceInDays(cDate, timelineStart) / totalDays) * 100));
-                                  } else if (r.end_date) {
-                                    const eDate = parseISO(r.end_date);
-                                    if (isValid(eDate)) convPct = Math.min(100, Math.max(0, (differenceInDays(eDate, timelineStart) / totalDays) * 100));
-                                  }
-                                } else if (r.end_date) {
-                                  const d = parseISO(r.end_date);
-                                  if (isValid(d)) endPct = Math.min(100, Math.max(0, (differenceInDays(d, timelineStart) / totalDays) * 100));
-                                }
-
-                                const widthPct = Math.max(4, endPct - startPct);
+                                const {
+                                  startPct,
+                                  convPct,
+                                  hasGap,
+                                  barWidthPct: widthPct,
+                                  trainingWidthPct,
+                                  conversionWidthPct,
+                                  trainingRatio,
+                                  conversionRatio,
+                                } = computeTimelineBarMetrics(r, timelineStart, timelineEnd, totalDays, 4);
                                 const effectiveStatus = getEffectiveRecordStatus(r, todayStr);
-                                const trainingRatio = isConverted && widthPct > 0 
-                                  ? Math.min(90, Math.max(15, ((convPct - startPct) / widthPct) * 100)) 
-                                  : 100;
-                                const conversionRatio = 100 - trainingRatio;
 
                                 return isConverted ? (
+                                  hasGap ? (
+                                    <div key={r.id} className="absolute inset-y-0.5 left-0 right-0">
+                                      <div
+                                        style={{ left: `${startPct}%`, width: `${trainingWidthPct}%` }}
+                                        className="absolute top-0 bottom-0 rounded-lg bg-emerald-600 border border-emerald-500 px-1.5 flex items-center justify-between text-[10px] font-black text-white shadow-2xs overflow-hidden"
+                                      >
+                                        <span className="truncate">{r.company}</span>
+                                      </div>
+                                      {convPct > startPct + trainingWidthPct && (
+                                        <div
+                                          style={{
+                                            left: `${startPct + trainingWidthPct}%`,
+                                            width: `${convPct - (startPct + trainingWidthPct)}%`,
+                                          }}
+                                          className="absolute top-1/2 -translate-y-1/2 border-t border-dashed border-purple-300 pointer-events-none"
+                                        />
+                                      )}
+                                      <div
+                                        style={{ left: `${convPct}%`, width: `${conversionWidthPct}%` }}
+                                        className="absolute top-0 bottom-0 rounded-lg bg-purple-600 border border-purple-400 px-1 flex items-center justify-between text-[10px] font-black text-white shadow-2xs overflow-hidden"
+                                      >
+                                        <span className="truncate text-[9px] text-purple-100">✨전환</span>
+                                        {isStipendDone && (
+                                          <span className="bg-white text-blue-700 text-[8px] font-black px-1 rounded shadow-2xs shrink-0">O</span>
+                                        )}
+                                      </div>
+                                    </div>
+                                  ) : (
                                   /* 모바일 View 1 [채용전환 투톤 막대]: 좌측 녹색 + 우측 보라색 */
                                   <div 
                                     key={r.id}
@@ -1360,6 +1487,7 @@ export function FieldTrainingClient({
                                       )}
                                     </div>
                                   </div>
+                                  )
                                 ) : (
                                   <div 
                                     key={r.id}
@@ -1519,77 +1647,68 @@ export function FieldTrainingClient({
 
                                 {/* 한 줄 트랙 위에 1차와 2차 실습 구간 바 나란히 렌더링 */}
                                 {records.map((r: any) => {
-                                  let startPct = 0;
-                                  let endPct = 100;
-                                  let startDateFormatted = r.start_date || '미정';
-                                  let endDateFormatted = r.end_date || '미정';
-
                                   const isConverted = r.hiring_status === '채용전환';
                                   const isReturned = r.hiring_status === '복교';
-
-                                  if (r.start_date) {
-                                    const sDate = parseISO(r.start_date);
-                                    if (isValid(sDate)) {
-                                      startDateFormatted = format(sDate, 'MM.dd');
-                                      if (isBefore(sDate, timelineStart)) startPct = 0;
-                                      else if (isAfter(sDate, timelineEnd)) startPct = 100;
-                                      else startPct = Math.min(100, Math.max(0, (differenceInDays(sDate, timelineStart) / totalDays) * 100));
-                                    }
-                                  }
-
-                                  let convPct = endPct;
-                                  let convDateFormatted = '';
-
-                                  if (isConverted) {
-                                    endPct = 100;
-                                    endDateFormatted = '졸업';
-                                    if (r.conversion_date) {
-                                      const cDate = parseISO(r.conversion_date);
-                                      if (isValid(cDate)) {
-                                        convDateFormatted = format(cDate, 'MM.dd');
-                                        if (isBefore(cDate, timelineStart)) convPct = 0;
-                                        else if (isAfter(cDate, timelineEnd)) convPct = 100;
-                                        else convPct = Math.min(100, Math.max(0, (differenceInDays(cDate, timelineStart) / totalDays) * 100));
-                                      }
-                                    } else if (r.end_date) {
-                                      const eDate = parseISO(r.end_date);
-                                      if (isValid(eDate)) {
-                                        convDateFormatted = format(eDate, 'MM.dd');
-                                        if (isBefore(eDate, timelineStart)) convPct = 0;
-                                        else if (isAfter(eDate, timelineEnd)) convPct = 100;
-                                        else convPct = Math.min(100, Math.max(0, (differenceInDays(eDate, timelineStart) / totalDays) * 100));
-                                      }
-                                    }
-                                  } else if (r.end_date) {
-                                    const eDate = parseISO(r.end_date);
-                                    if (isValid(eDate)) {
-                                      endDateFormatted = format(eDate, 'MM.dd');
-                                      if (isBefore(eDate, timelineStart)) endPct = 0;
-                                      else if (isAfter(eDate, timelineEnd)) endPct = 100;
-                                      else endPct = Math.min(100, Math.max(0, (differenceInDays(eDate, timelineStart) / totalDays) * 100));
-                                    }
-                                  }
-
-                                  const barWidthPct = Math.max(6, endPct - startPct);
-                                  const trainingRatio = isConverted && barWidthPct > 0 
-                                    ? Math.min(90, Math.max(15, ((convPct - startPct) / barWidthPct) * 100)) 
-                                    : 100;
-                                  const conversionRatio = 100 - trainingRatio;
+                                  const {
+                                    startPct,
+                                    convPct,
+                                    startDateFormatted,
+                                    endDateFormatted,
+                                    trainEndDateFormatted,
+                                    convDateFormatted,
+                                    hasGap,
+                                    barWidthPct,
+                                    trainingWidthPct,
+                                    conversionWidthPct,
+                                    trainingRatio,
+                                    conversionRatio,
+                                  } = computeTimelineBarMetrics(r, timelineStart, timelineEnd, totalDays, 6);
                                   const effectiveStatus = getEffectiveRecordStatus(r, todayStr);
 
                                   return isConverted ? (
+                                    hasGap ? (
+                                      <div key={r.id || r.training_order} className="absolute inset-y-1 left-0 right-0 z-10">
+                                        <div
+                                          style={{ left: `${startPct}%`, width: `${trainingWidthPct}%` }}
+                                          className="absolute top-0 bottom-0 rounded-lg bg-emerald-600 border border-emerald-500 text-white flex items-center px-1 shadow-sm overflow-hidden"
+                                          title={`[${r.training_order}차 실습] ${r.company || '업체미지정'} (실습: ${startDateFormatted}~${trainEndDateFormatted})`}
+                                        >
+                                          <span className="text-[9px] sm:text-[10px] font-black tracking-tight truncate">
+                                            {r.company} ({startDateFormatted}~{trainEndDateFormatted})
+                                          </span>
+                                        </div>
+                                        {convPct > startPct + trainingWidthPct && (
+                                          <div
+                                            style={{
+                                              left: `${startPct + trainingWidthPct}%`,
+                                              width: `${convPct - (startPct + trainingWidthPct)}%`,
+                                            }}
+                                            className="absolute top-1/2 -translate-y-1/2 border-t border-dashed border-purple-300 pointer-events-none"
+                                          />
+                                        )}
+                                        <div
+                                          style={{ left: `${convPct}%`, width: `${conversionWidthPct}%` }}
+                                          className="absolute top-0 bottom-0 rounded-lg bg-purple-600 border border-purple-400 text-white flex items-center px-1 shadow-sm overflow-hidden"
+                                          title={`[${r.training_order}차 실습] ${r.company || '업체미지정'} (채용전환: ${convDateFormatted}~졸업)`}
+                                        >
+                                          <span className="text-[8px] font-black tracking-tighter truncate text-purple-100">
+                                            ✨전환 ({convDateFormatted}~졸업)
+                                          </span>
+                                        </div>
+                                      </div>
+                                    ) : (
                                     <div 
                                       key={r.id || r.training_order}
                                       className="absolute top-1 bottom-1 rounded-lg shadow-sm flex items-stretch transition-all z-10 overflow-hidden border border-purple-400"
                                       style={{ left: `${startPct}%`, width: `${barWidthPct}%` }}
-                                      title={`[${r.training_order}차 실습] ${r.company || '업체미지정'} (채용전환: ${startDateFormatted}~${convDateFormatted || endDateFormatted})`}
+                                      title={`[${r.training_order}차 실습] ${r.company || '업체미지정'} (채용전환: ${startDateFormatted}~${trainEndDateFormatted || convDateFormatted || endDateFormatted})`}
                                     >
                                       <div 
                                         style={{ width: `${trainingRatio}%` }}
                                         className="bg-emerald-600 text-white flex items-center px-1 border-r border-white/80 shrink-0 min-w-0 overflow-hidden"
                                       >
                                         <span className="text-[9px] sm:text-[10px] font-black tracking-tight truncate">
-                                          {r.company} ({startDateFormatted}~{convDateFormatted || endDateFormatted})
+                                          {r.company} ({startDateFormatted}~{trainEndDateFormatted || convDateFormatted || endDateFormatted})
                                         </span>
                                       </div>
                                       <div 
@@ -1601,6 +1720,7 @@ export function FieldTrainingClient({
                                         </span>
                                       </div>
                                     </div>
+                                    )
                                   ) : (
                                     <div 
                                       key={r.id || r.training_order}
