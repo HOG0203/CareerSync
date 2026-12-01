@@ -237,6 +237,7 @@ export function StudentPopover({
       company_type: nextCompanyType,
       business_type: nextBusinessType,
     });
+    router.refresh();
   };
 
   // 팝오버가 열렸을 때 rankingSummary가 없으면 단건 석차 요약을 비동기로 자동 조회

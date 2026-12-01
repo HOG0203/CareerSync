@@ -66,6 +66,9 @@ export function EmploymentHistoryModal({
   const [primaryIndex, setPrimaryIndex] = React.useState<number>(0);
   const [isLoading, setIsLoading] = React.useState(false);
   const [isSaving, setIsSaving] = React.useState(false);
+  const hasUserEditedRef = React.useRef(false);
+  const studentRef = React.useRef(student);
+  studentRef.current = student;
 
   // 등록 기업 목록 (masterCompanies prop 또는 서버 비동기 로드)
   const [companiesList, setCompaniesList] = React.useState<any[]>(masterCompanies || []);
@@ -85,10 +88,14 @@ export function EmploymentHistoryModal({
     }
   }, [masterCompanies, isOpen]);
 
-  // 모달 열릴 때 학생 데이터로부터 초기 이력 목록 생성
+  const studentId = student?.id;
+
+  // 모달 열릴 때 학생 데이터로부터 초기 이력 목록 생성 (student?.id, isOpen 기준으로만 초기화)
   React.useEffect(() => {
-    if (!isOpen || !student) {
+    const currentStudent = studentRef.current;
+    if (!isOpen || !currentStudent) {
       if (!isOpen) {
+        hasUserEditedRef.current = false;
         const timer = setTimeout(() => {
           if (typeof document !== 'undefined') {
             document.body.style.pointerEvents = '';
@@ -99,10 +106,12 @@ export function EmploymentHistoryModal({
       return;
     }
 
+    hasUserEditedRef.current = false;
+
     // 1. student.employment_histories(정규화) -> student.remarks(레거시 JSON) 순으로 로컬 1차 파싱
     let initialList: EmploymentHistoryItem[] = [];
-    if (Array.isArray(student.employment_histories) && student.employment_histories.length > 0) {
-      initialList = student.employment_histories.map((item: any, idx: number) => ({
+    if (Array.isArray(currentStudent.employment_histories) && currentStudent.employment_histories.length > 0) {
+      initialList = currentStudent.employment_histories.map((item: any, idx: number) => ({
         id: item.id,
         order: item.order || item.employment_order || idx + 1,
         company: item.company || '',
@@ -110,9 +119,9 @@ export function EmploymentHistoryModal({
         business_type: item.business_type || '채용진행중',
         is_primary: Boolean(item.is_primary),
       }));
-    } else if (student.remarks && typeof student.remarks === 'string' && student.remarks.trim().startsWith('[')) {
+    } else if (currentStudent.remarks && typeof currentStudent.remarks === 'string' && currentStudent.remarks.trim().startsWith('[')) {
       try {
-        const parsed = JSON.parse(student.remarks);
+        const parsed = JSON.parse(currentStudent.remarks);
         if (Array.isArray(parsed) && parsed.length > 0) {
           initialList = parsed.map((item, idx) => ({
             order: item.order || idx + 1,
@@ -127,16 +136,16 @@ export function EmploymentHistoryModal({
 
     // 이력이 아직 배열로 없는 경우, 기존 단일 취업처(company)로 1차 레코드 자동 구성
     if (initialList.length === 0) {
-      const currentCompany = (student.company || student.latest_training_company || '').trim();
+      const currentCompany = (currentStudent.company || currentStudent.latest_training_company || '').trim();
       if (currentCompany !== '') {
-        const defaultStatus = (student.business_type && student.business_type !== '미취업')
-          ? student.business_type
+        const defaultStatus = (currentStudent.business_type && currentStudent.business_type !== '미취업')
+          ? currentStudent.business_type
           : '채용진행중';
 
         initialList.push({
           order: 1,
           company: currentCompany,
-          company_type: student.company_type || '미지정',
+          company_type: currentStudent.company_type || '미지정',
           business_type: defaultStatus,
           is_primary: true,
         });
@@ -153,12 +162,12 @@ export function EmploymentHistoryModal({
     setRecords(initialList);
     setPrimaryIndex(primeIdx >= 0 ? primeIdx : 0);
 
-    // 2. 서버 DB 최신 데이터 비동기 확인
+    // 2. 서버 DB 최신 데이터 비동기 확인 (사용자가 이미 편집/추가한 경우 덮어쓰지 않음)
     let isSubscribed = true;
     setIsLoading(true);
-    getStudentEmploymentHistory(student.id)
+    getStudentEmploymentHistory(currentStudent.id)
       .then(freshHistory => {
-        if (isSubscribed) {
+        if (isSubscribed && !hasUserEditedRef.current) {
           if (freshHistory && freshHistory.length > 0) {
             setRecords(freshHistory);
             const pIdx = freshHistory.findIndex(r => r.is_primary);
@@ -179,23 +188,25 @@ export function EmploymentHistoryModal({
     return () => {
       isSubscribed = false;
     };
-  }, [student, isOpen]);
+  }, [studentId, isOpen]);
 
   // 새로운 취업 이력 추가 (1차, 2차, 3차...)
   const handleAddRecord = () => {
-    const nextOrder = records.length + 1;
-    const newRecord: EmploymentHistoryItem = {
-      order: nextOrder,
-      company: '',
-      company_type: '미지정',
-      business_type: '채용진행중',
-      is_primary: records.length === 0,
-    };
-    const nextList = [...records, newRecord];
-    setRecords(nextList);
-    if (records.length === 0) {
-      setPrimaryIndex(0);
-    }
+    hasUserEditedRef.current = true;
+    setRecords((prev) => {
+      const nextOrder = prev.length + 1;
+      const newRecord: EmploymentHistoryItem = {
+        order: nextOrder,
+        company: '',
+        company_type: '미지정',
+        business_type: '채용진행중',
+        is_primary: prev.length === 0,
+      };
+      if (prev.length === 0) {
+        setPrimaryIndex(0);
+      }
+      return [...prev, newRecord];
+    });
   };
 
   // 특정 이력 삭제
@@ -212,6 +223,7 @@ export function EmploymentHistoryModal({
       return;
     }
 
+    hasUserEditedRef.current = true;
     const nextList = records
       .filter((_, i) => i !== index)
       .map((item, idx) => ({ ...item, order: idx + 1 }));
@@ -312,23 +324,29 @@ export function EmploymentHistoryModal({
 
   // 필드 값 변경 (취업현황, 기업구분, 취업처)
   const handleChangeField = (index: number, field: keyof EmploymentHistoryItem, value: any) => {
-    const nextList = [...records];
-    nextList[index] = { ...nextList[index], [field]: value };
-    setRecords(nextList);
+    hasUserEditedRef.current = true;
+    setRecords((prev) => {
+      const nextList = [...prev];
+      nextList[index] = { ...nextList[index], [field]: value };
+      return nextList;
+    });
   };
 
   // 추천 기업 선택 시 회사명 및 기업구분(company_type) 자동 연동
   const handleSelectRecommendedCompany = (index: number, companyObj: any) => {
-    const nextList = [...records];
-    const target = { ...nextList[index], company: companyObj.name || '' };
+    hasUserEditedRef.current = true;
+    setRecords((prev) => {
+      const nextList = [...prev];
+      const target = { ...nextList[index], company: companyObj.name || '' };
 
-    // 등록 기업에 기업구분이 정의되어 있으면 기업구분도 함께 자동 세팅
-    if (companyObj.company_type && COMPANY_TYPE_OPTIONS.some(o => o.value === companyObj.company_type)) {
-      target.company_type = companyObj.company_type;
-    }
+      // 등록 기업에 기업구분이 정의되어 있으면 기업구분도 함께 자동 세팅
+      if (companyObj.company_type && COMPANY_TYPE_OPTIONS.some(o => o.value === companyObj.company_type)) {
+        target.company_type = companyObj.company_type;
+      }
 
-    nextList[index] = target;
-    setRecords(nextList);
+      nextList[index] = target;
+      return nextList;
+    });
 
     toast({
       title: '기업 정보 자동 반영',
@@ -338,6 +356,7 @@ export function EmploymentHistoryModal({
 
   // 대표 취업처 지정
   const handleSetPrimary = (index: number) => {
+    hasUserEditedRef.current = true;
     setPrimaryIndex(index);
   };
 
@@ -466,7 +485,7 @@ export function EmploymentHistoryModal({
                     <Trash2 className="h-3.5 w-3.5 mr-1 text-rose-500" /> 전체 삭제
                   </Button>
                 )}
-                <Button size="sm" onClick={handleAddRecord} disabled={isSaving} className="bg-slate-900 hover:bg-slate-800 text-white font-bold h-8 sm:h-9 text-xs shadow-sm">
+                <Button type="button" size="sm" onClick={handleAddRecord} disabled={isSaving} className="bg-slate-900 hover:bg-slate-800 text-white font-bold h-8 sm:h-9 text-xs shadow-sm">
                   <Plus className="h-3.5 w-3.5 mr-1" /> 취업처 추가
                 </Button>
               </div>
@@ -547,7 +566,7 @@ export function EmploymentHistoryModal({
                           <SelectTrigger className="h-8 sm:h-9 text-xs sm:text-sm">
                             <SelectValue placeholder="취업현황" />
                           </SelectTrigger>
-                          <SelectContent className="z-[150]">
+                          <SelectContent className="z-[250]">
                             {BUSINESS_TYPE_OPTIONS.map((opt) => (
                               <SelectItem key={opt.value} value={opt.value} className="text-xs">
                                 {opt.label}
@@ -568,7 +587,7 @@ export function EmploymentHistoryModal({
                           <SelectTrigger className="h-8 sm:h-9 text-xs sm:text-sm">
                             <SelectValue placeholder="기업구분" />
                           </SelectTrigger>
-                          <SelectContent className="z-[150]">
+                          <SelectContent className="z-[250]">
                             {COMPANY_TYPE_OPTIONS.map((opt) => (
                               <SelectItem key={opt.value} value={opt.value} className="text-xs">
                                 {opt.label}
