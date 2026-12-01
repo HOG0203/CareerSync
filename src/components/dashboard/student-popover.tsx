@@ -40,6 +40,7 @@ import { FieldTrainingModal } from '@/app/(dashboard)/students/field-training-mo
 import { EmploymentHistoryModal } from '@/app/(dashboard)/students/employment-history-modal';
 
 import { useIsMobile } from '@/hooks/use-mobile';
+import { useToast } from '@/hooks/use-toast';
 
 interface StudentPopoverProps {
   student: StudentEmploymentData;
@@ -69,6 +70,7 @@ export function StudentPopover({
   onStudentUpdate
 }: StudentPopoverProps) {
   const router = useRouter();
+  const { toast } = useToast();
   const [open, setOpen] = React.useState(false);
   const isMobile = useIsMobile();
   const resolvedSide = side || (isMobile ? 'bottom' : 'right');
@@ -113,6 +115,7 @@ export function StudentPopover({
 
   const [currentCompany, setCurrentCompany] = React.useState(student.company || '');
   const [isCompanySaving, setIsCompanySaving] = React.useState(false);
+  const committedCompanyRef = React.useRef((student.company || '').trim());
 
   const [currentRemarks, setCurrentRemarks] = React.useState(student.remarks || '');
   const [currentEmploymentHistories, setCurrentEmploymentHistories] = React.useState<EmploymentHistoryItem[]>(
@@ -131,6 +134,7 @@ export function StudentPopover({
     setCurrentSpecialNotes(student.special_notes || '');
     setCurrentCareerCourse(student.career_course || '');
     setCurrentCompany(student.company || '');
+    committedCompanyRef.current = (student.company || '').trim();
     setCurrentRemarks(student.remarks || '');
     setCurrentEmploymentHistories(Array.isArray(student.employment_histories) ? student.employment_histories : []);
     setCurrentTrainingRecords(student.training_records || []);
@@ -179,29 +183,33 @@ export function StudentPopover({
   }) => {
     if (!res.employmentHistories) return;
     setCurrentEmploymentHistories(res.employmentHistories);
-    student.employment_histories = res.employmentHistories;
     const primary = res.primaryEmployment ?? null;
+    let nextCompany = currentCompany;
+    let nextCompanyType = currentCompanyType;
+    let nextBusinessType = currentBusinessType;
     if (primary) {
-      setCurrentCompany(primary.company || '');
-      setCurrentCompanyType(primary.company_type && primary.company_type !== '미지정' ? primary.company_type : '');
-      setCurrentBusinessType(primary.business_type || '');
-      student.company = primary.company || '';
-      student.company_type = primary.company_type && primary.company_type !== '미지정' ? primary.company_type : '';
-      student.business_type = primary.business_type || '';
+      nextCompany = primary.company || '';
+      nextCompanyType = primary.company_type && primary.company_type !== '미지정' ? primary.company_type : '';
+      nextBusinessType = primary.business_type || '';
+      setCurrentCompany(nextCompany);
+      setCurrentCompanyType(nextCompanyType);
+      setCurrentBusinessType(nextBusinessType);
+      committedCompanyRef.current = nextCompany.trim();
     } else if (res.employmentHistories.length === 0) {
+      nextCompany = '';
+      nextCompanyType = '';
+      nextBusinessType = '미취업';
       setCurrentCompany('');
       setCurrentCompanyType('');
       setCurrentBusinessType('미취업');
-      student.company = '';
-      student.company_type = '';
-      student.business_type = '미취업';
+      committedCompanyRef.current = '';
     }
     onStudentUpdate?.({
       ...student,
       employment_histories: res.employmentHistories,
-      company: student.company,
-      company_type: student.company_type,
-      business_type: student.business_type,
+      company: nextCompany,
+      company_type: nextCompanyType,
+      business_type: nextBusinessType,
     });
   };
 
@@ -211,34 +219,24 @@ export function StudentPopover({
     primaryRecord: EmploymentHistoryItem | null
   ) => {
     setCurrentEmploymentHistories(updatedRecords);
-    student.employment_histories = updatedRecords;
     const nextRemarks = currentRemarks && !currentRemarks.trim().startsWith('[') ? currentRemarks : '';
     setCurrentRemarks(nextRemarks);
-    if (primaryRecord) {
-      const nextCompanyType = primaryRecord.company_type && primaryRecord.company_type !== '미지정' ? primaryRecord.company_type : '';
-      setCurrentCompany(primaryRecord.company || '');
-      setCurrentCompanyType(nextCompanyType);
-      setCurrentBusinessType(primaryRecord.business_type || '');
-      student.company = primaryRecord.company || '';
-      student.company_type = nextCompanyType;
-      student.business_type = primaryRecord.business_type || '';
-    } else {
-      setCurrentCompany('');
-      setCurrentCompanyType('');
-      setCurrentBusinessType('미취업');
-      student.company = '';
-      student.company_type = '';
-      student.business_type = '미취업';
-    }
-    const updatedStudent = {
+    const nextCompany = primaryRecord ? (primaryRecord.company || '') : '';
+    const nextCompanyType = primaryRecord && primaryRecord.company_type && primaryRecord.company_type !== '미지정' ? primaryRecord.company_type : '';
+    const nextBusinessType = primaryRecord ? (primaryRecord.business_type || '') : '미취업';
+    setCurrentCompany(nextCompany);
+    setCurrentCompanyType(nextCompanyType);
+    setCurrentBusinessType(nextBusinessType);
+    committedCompanyRef.current = nextCompany.trim();
+
+    onStudentUpdate?.({
       ...student,
       employment_histories: updatedRecords,
       remarks: nextRemarks,
-      company: primaryRecord ? primaryRecord.company : '',
-      company_type: primaryRecord && primaryRecord.company_type !== '미지정' ? primaryRecord.company_type : '',
-      business_type: primaryRecord ? primaryRecord.business_type : '미취업',
-    };
-    onStudentUpdate?.(updatedStudent);
+      company: nextCompany,
+      company_type: nextCompanyType,
+      business_type: nextBusinessType,
+    });
   };
 
   // 팝오버가 열렸을 때 rankingSummary가 없으면 단건 석차 요약을 비동기로 자동 조회
@@ -261,210 +259,88 @@ export function StudentPopover({
     if (!open) setIsStatusDropdownOpen(false);
   }, [open]);
 
-  const handleStatusChange = (val: string) => {
-    const prev = currentEmploymentStatus;
-    setCurrentEmploymentStatus(val);
-    student.employment_status = val;
-    setIsStatusDropdownOpen(false);
-    onStudentUpdate?.({ ...student, employment_status: val });
+  const persistFieldUpdate = (
+    field: keyof StudentEmploymentData & string,
+    val: string,
+    prev: string,
+    setLocalState: React.Dispatch<React.SetStateAction<string>>,
+    options?: { syncEmployment?: boolean; onRollback?: () => void }
+  ) => {
+    setLocalState(val);
+    onStudentUpdate?.({ ...student, [field]: val });
 
     void (async () => {
       try {
-        const res = await updateStudentField(student.id, 'employment_status', val);
+        const res = await updateStudentField(student.id, field, val);
         if (res && !res.success) {
-          setCurrentEmploymentStatus(prev);
-          student.employment_status = prev;
-          onStudentUpdate?.({ ...student, employment_status: prev });
+          setLocalState(prev);
+          options?.onRollback?.();
+          onStudentUpdate?.({ ...student, [field]: prev });
+          toast({
+            variant: 'destructive',
+            title: '저장 실패',
+            description: res.error || '변경사항을 저장하지 못했습니다.',
+          });
         } else {
+          if (options?.syncEmployment && res) {
+            applySyncedEmploymentResult(res);
+          }
           router.refresh();
         }
-      } catch (err) {
-        console.error('Failed to update employment_status:', err);
-        setCurrentEmploymentStatus(prev);
-        student.employment_status = prev;
-        onStudentUpdate?.({ ...student, employment_status: prev });
+      } catch (err: any) {
+        console.error(`Failed to update ${field}:`, err);
+        setLocalState(prev);
+        options?.onRollback?.();
+        onStudentUpdate?.({ ...student, [field]: prev });
+        toast({
+          variant: 'destructive',
+          title: '저장 오류',
+          description: err?.message || '서버와 통신하는 중 오류가 발생했습니다.',
+        });
       }
     })();
+  };
+
+  const handleStatusChange = (val: string) => {
+    setIsStatusDropdownOpen(false);
+    persistFieldUpdate('employment_status', val, currentEmploymentStatus, setCurrentEmploymentStatus);
   };
 
   const handleCompanyTypeChange = (val: string) => {
-    const prev = currentCompanyType;
-    setCurrentCompanyType(val);
-    student.company_type = val;
-    onStudentUpdate?.({ ...student, company_type: val });
-
-    void (async () => {
-      try {
-        const res = await updateStudentField(student.id, 'company_type', val);
-        if (res && !res.success) {
-          setCurrentCompanyType(prev);
-          student.company_type = prev;
-          onStudentUpdate?.({ ...student, company_type: prev });
-        } else {
-          if (res) applySyncedEmploymentResult(res);
-          router.refresh();
-        }
-      } catch (err) {
-        console.error('Failed to update company_type:', err);
-        setCurrentCompanyType(prev);
-        student.company_type = prev;
-        onStudentUpdate?.({ ...student, company_type: prev });
-      }
-    })();
+    persistFieldUpdate('company_type', val, currentCompanyType, setCurrentCompanyType, { syncEmployment: true });
   };
 
   const handleBusinessTypeChange = (val: string) => {
-    const prev = currentBusinessType;
-    setCurrentBusinessType(val);
-    student.business_type = val;
-    onStudentUpdate?.({ ...student, business_type: val });
-
-    void (async () => {
-      try {
-        const res = await updateStudentField(student.id, 'business_type', val);
-        if (res && !res.success) {
-          setCurrentBusinessType(prev);
-          student.business_type = prev;
-          onStudentUpdate?.({ ...student, business_type: prev });
-        } else {
-          if (res) applySyncedEmploymentResult(res);
-          router.refresh();
-        }
-      } catch (err) {
-        console.error('Failed to update business_type:', err);
-        setCurrentBusinessType(prev);
-        student.business_type = prev;
-        onStudentUpdate?.({ ...student, business_type: prev });
-      }
-    })();
+    persistFieldUpdate('business_type', val, currentBusinessType, setCurrentBusinessType, { syncEmployment: true });
   };
 
   const handleDesireChange = (val: string) => {
-    const prev = currentIsDesiring;
-    setCurrentIsDesiring(val);
-    student.is_desiring_employment = val;
-    onStudentUpdate?.({ ...student, is_desiring_employment: val });
-
-    void (async () => {
-      try {
-        const res = await updateStudentField(student.id, 'is_desiring_employment', val);
-        if (res && !res.success) {
-          setCurrentIsDesiring(prev);
-          student.is_desiring_employment = prev;
-          onStudentUpdate?.({ ...student, is_desiring_employment: prev });
-        } else {
-          router.refresh();
-        }
-      } catch (err) {
-        console.error('Failed to update is_desiring_employment:', err);
-        setCurrentIsDesiring(prev);
-        student.is_desiring_employment = prev;
-        onStudentUpdate?.({ ...student, is_desiring_employment: prev });
-      }
-    })();
+    persistFieldUpdate('is_desiring_employment', val, currentIsDesiring, setCurrentIsDesiring);
   };
 
   const handleAspirationChange = (val: string) => {
-    const prev = currentCareerAspiration;
-    setCurrentCareerAspiration(val);
-    student.career_aspiration = val;
-    onStudentUpdate?.({ ...student, career_aspiration: val });
-
-    void (async () => {
-      try {
-        const res = await updateStudentField(student.id, 'career_aspiration', val);
-        if (res && !res.success) {
-          setCurrentCareerAspiration(prev);
-          student.career_aspiration = prev;
-          onStudentUpdate?.({ ...student, career_aspiration: prev });
-        } else {
-          router.refresh();
-        }
-      } catch (err) {
-        console.error('Failed to update career_aspiration:', err);
-        setCurrentCareerAspiration(prev);
-        student.career_aspiration = prev;
-        onStudentUpdate?.({ ...student, career_aspiration: prev });
-      }
-    })();
+    persistFieldUpdate('career_aspiration', val, currentCareerAspiration, setCurrentCareerAspiration);
   };
 
   const handleSpecialNotesChange = (val: string) => {
-    const prev = currentSpecialNotes;
-    setCurrentSpecialNotes(val);
-    student.special_notes = val;
-    onStudentUpdate?.({ ...student, special_notes: val });
-
-    void (async () => {
-      try {
-        const res = await updateStudentField(student.id, 'special_notes', val);
-        if (res && !res.success) {
-          setCurrentSpecialNotes(prev);
-          student.special_notes = prev;
-          onStudentUpdate?.({ ...student, special_notes: prev });
-        } else {
-          router.refresh();
-        }
-      } catch (err) {
-        console.error('Failed to update special_notes:', err);
-        setCurrentSpecialNotes(prev);
-        student.special_notes = prev;
-        onStudentUpdate?.({ ...student, special_notes: prev });
-      }
-    })();
+    persistFieldUpdate('special_notes', val, currentSpecialNotes, setCurrentSpecialNotes);
   };
 
   const handleCareerCourseChange = (val: string) => {
-    const prev = currentCareerCourse;
-    setCurrentCareerCourse(val);
-    student.career_course = val;
-    onStudentUpdate?.({ ...student, career_course: val });
-
-    void (async () => {
-      try {
-        const res = await updateStudentField(student.id, 'career_course', val);
-        if (res && !res.success) {
-          setCurrentCareerCourse(prev);
-          student.career_course = prev;
-          onStudentUpdate?.({ ...student, career_course: prev });
-        } else {
-          router.refresh();
-        }
-      } catch (err) {
-        console.error('Failed to update career_course:', err);
-        setCurrentCareerCourse(prev);
-        student.career_course = prev;
-        onStudentUpdate?.({ ...student, career_course: prev });
-      }
-    })();
+    persistFieldUpdate('career_course', val, currentCareerCourse, setCurrentCareerCourse);
   };
 
   const handleCompanySave = (val: string) => {
     const trimmed = val.trim();
-    if (trimmed === (student.company || '').trim()) return;
+    if (trimmed === committedCompanyRef.current) return;
     const prev = currentCompany;
-    setCurrentCompany(trimmed);
-    student.company = trimmed;
-    onStudentUpdate?.({ ...student, company: trimmed });
-
-    void (async () => {
-      try {
-        const res = await updateStudentField(student.id, 'company', trimmed);
-        if (res && !res.success) {
-          setCurrentCompany(prev);
-          student.company = prev;
-          onStudentUpdate?.({ ...student, company: prev });
-        } else {
-          if (res) applySyncedEmploymentResult(res);
-          router.refresh();
-        }
-      } catch (err) {
-        console.error('Failed to update company:', err);
-        setCurrentCompany(prev);
-        student.company = prev;
-        onStudentUpdate?.({ ...student, company: prev });
-      }
-    })();
+    committedCompanyRef.current = trimmed;
+    persistFieldUpdate('company', trimmed, prev, setCurrentCompany, {
+      syncEmployment: true,
+      onRollback: () => {
+        committedCompanyRef.current = prev.trim();
+      },
+    });
   };
 
   const latestRecord = React.useMemo(() => {
@@ -475,7 +351,6 @@ export function StudentPopover({
 
   const handleUpdateRecords = (studentId: string, updatedRecords: any[]) => {
     setCurrentTrainingRecords(updatedRecords);
-    student.training_records = updatedRecords;
     let latestTrainingCompany = '';
     let startDate = '';
     let endDate = '';
@@ -486,7 +361,6 @@ export function StudentPopover({
 
     if (updatedRecords && updatedRecords.length > 0) {
       hasFieldTraining = 'O';
-      student.has_field_training = 'O';
       const sorted = [...updatedRecords].sort((a, b) => (b.training_order || 0) - (a.training_order || 0));
       const latest = sorted[0];
       if (latest) {
@@ -496,22 +370,7 @@ export function StudentPopover({
         trainingStipendStatus = latest.stipend_status || '-';
         isHiringConversion = latest.hiring_status === '채용전환' ? 'O' : 'X';
         isReturned = latest.hiring_status === '복교' ? 'O' : 'X';
-
-        student.latest_training_company = latestTrainingCompany;
-        student.start_date = startDate;
-        student.end_date = endDate;
-        student.training_stipend_status = trainingStipendStatus;
-        student.is_hiring_conversion = isHiringConversion;
-        student.is_returned = isReturned;
       }
-    } else {
-      student.has_field_training = 'X';
-      student.latest_training_company = '';
-      student.start_date = '';
-      student.end_date = '';
-      student.training_stipend_status = '-';
-      student.is_hiring_conversion = 'X';
-      student.is_returned = 'X';
     }
 
     onStudentUpdate?.({
@@ -946,7 +805,7 @@ export function StudentPopover({
                       onClick={(e) => e.stopPropagation()}
                       className="flex-1 text-[13px] font-black text-blue-900 bg-white border border-slate-200 rounded-lg px-2.5 py-1 hover:border-slate-300 focus:border-blue-500 focus:ring-1 focus:ring-blue-500 outline-none transition-all shadow-2xs placeholder:text-slate-300 placeholder:font-normal"
                     />
-                    {currentCompany.trim() !== (student.company || '').trim() && (
+                    {currentCompany.trim() !== committedCompanyRef.current && (
                       <Button
                         type="button"
                         size="sm"
