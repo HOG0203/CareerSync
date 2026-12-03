@@ -17,7 +17,11 @@ export const TableHeader = React.memo(({
   isAllSelected, 
   hideCheckbox,
   sortConfig,
-  onSortChange
+  onSortChange,
+  filteredCount = 0,
+  totalCount = 0,
+  columnUniqueCounts = {},
+  showUniqueCounts = false,
 }: any) => {
   const hasGroup = !!groupHeaders;
   return (
@@ -32,10 +36,16 @@ export const TableHeader = React.memo(({
       )}
       <tr className="h-10">
         {!hideCheckbox && (
-          <th className={cn("sticky z-40 border-r border-b w-8 bg-slate-50 shadow-[0_1px_0_0_rgba(0,0,0,0.1)]", hasGroup ? "top-10" : "top-0")}><div className="flex items-center justify-center h-10"><Checkbox checked={isAllSelected} onCheckedChange={onSelectAll} /></div></th>
+          <th className={cn("sticky z-40 border-r border-b w-8 bg-slate-50 shadow-[0_1px_0_0_rgba(0,0,0,0.1)]", hasGroup ? "top-10" : "top-0")}>
+            <div className="flex items-center justify-center h-10">
+              <Checkbox checked={isAllSelected} onCheckedChange={onSelectAll} />
+            </div>
+          </th>
         )}
         {columns.map((col: any) => {
           const isFilterActive = columnFilters[col.key] !== undefined;
+          const selectedFilterCount = isFilterActive ? columnFilters[col.key].length : 0;
+          const uniqueCount = columnUniqueCounts[col.key] ?? 0;
           const isSorted = sortConfig?.key === col.key;
           const sortDirection = isSorted ? sortConfig.direction : null;
           const isSortable = col.type !== 'action';
@@ -54,13 +64,24 @@ export const TableHeader = React.memo(({
               style={{ minWidth: col.width, width: col.width }}
             >
               <div className="flex items-center justify-center px-0.5 sm:px-1 gap-0.5 h-full min-h-[40px] overflow-hidden">
-                <span className={cn(
-                  "leading-tight py-1 select-none", 
-                  col.label?.includes('\n') ? "whitespace-pre-line text-[11px]" : "whitespace-nowrap text-[11px]",
-                  isFilterOrSortActive && "font-bold text-blue-700"
-                )}>
-                  {col.label}
-                </span>
+                <div className="flex flex-col items-center justify-center py-0.5">
+                  <span className={cn(
+                    "leading-tight select-none", 
+                    col.label?.includes('\n') ? "whitespace-pre-line text-[11px]" : "whitespace-nowrap text-[11px]",
+                    isFilterOrSortActive && "font-bold text-blue-700"
+                  )}>
+                    {col.label}
+                  </span>
+
+                  {showUniqueCounts && col.type !== 'action' && (
+                    <span
+                      className="mt-0.5 px-1 rounded bg-blue-100/80 text-blue-700 text-[9px] leading-tight font-bold tabular-nums"
+                      title={`현재 필터된 목록의 고유 ${col.label?.replace(/\n/g, ' ')} 수: ${uniqueCount}개`}
+                    >
+                      {uniqueCount}
+                    </span>
+                  )}
+                </div>
 
                 {isSortable && (
                   <Popover modal={false}>
@@ -74,10 +95,10 @@ export const TableHeader = React.memo(({
                         )}
                         onClick={(e) => e.stopPropagation()}
                         title={
-                          isSorted 
+                          isFilterActive
+                            ? `필터 적용 중 (${selectedFilterCount}개 선택 · 결과 ${filteredCount}건)`
+                            : isSorted
                             ? `${sortDirection === 'asc' ? '오름차순' : '내림차순'} 정렬 중 (클릭하여 옵션 변경)`
-                            : isFilterActive 
-                            ? "필터 적용 중 (클릭하여 변경/해제)" 
                             : "필터 및 정렬 옵션"
                         }
                       >

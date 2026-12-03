@@ -8,6 +8,7 @@ import { checkTeachingSupportPermission } from '@/lib/permissions';
 // ==============================================================================
 
 import { createClient, createAdminClient } from '@/lib/supabase/server';
+import { getCurrentUserProfile } from '@/lib/data';
 import { revalidatePath, unstable_cache, revalidateTag } from 'next/cache';
 import { SubstituteApplication, ApplicationStatus } from '@/lib/substitute/types';
 import { ParsedTimetableResult } from '@/lib/timetable/parser';
@@ -122,7 +123,25 @@ export async function saveSubstituteApplication(
 ): Promise<{ success: boolean; data?: SubstituteApplication; error?: string }> {
   if (!(await checkTeachingSupportPermission('/teaching-support/substitute'))) throw new Error('결보강 메뉴 접근 권한이 필요합니다.');
   try {
+    const profile = await getCurrentUserProfile();
+    if (!profile || profile.role === 'student') {
+      return { success: false, error: '교직원 권한이 필요합니다.' };
+    }
+    const isAdmin = profile.role === 'admin';
+    if (!isAdmin && application.status === 'approved') {
+      return { success: false, error: '관리자만 승인 상태로 저장할 수 있습니다.' };
+    }
+
     const supabase = createAdminClient();
+    const { data: existingRow } = await supabase
+      .from('substitute_applications')
+      .select('id, applicant_teacher')
+      .eq('id', application.id)
+      .maybeSingle();
+
+    if (existingRow && !isAdmin && existingRow.applicant_teacher !== profile.full_name) {
+      return { success: false, error: '본인이 작성한 신청서만 수정할 수 있습니다.' };
+    }
     const year = application.academicYear || DEFAULT_YEAR;
     const semester = application.semester || DEFAULT_SEMESTER;
     const now = new Date().toISOString();
@@ -215,7 +234,26 @@ export async function updateApplicationStatus(
 ): Promise<{ success: boolean; error?: string }> {
   if (!(await checkTeachingSupportPermission('/teaching-support/substitute'))) throw new Error('결보강 메뉴 접근 권한이 필요합니다.');
   try {
+    const profile = await getCurrentUserProfile();
+    if (!profile || profile.role === 'student') {
+      return { success: false, error: '교직원 권한이 필요합니다.' };
+    }
+    const isAdmin = profile.role === 'admin';
+    if ((status === 'approved' || status === 'rejected') && !isAdmin) {
+      return { success: false, error: '결보강 승인 및 반려는 관리자(수업계)만 처리할 수 있습니다.' };
+    }
+
     const supabase = createAdminClient();
+    const { data: existingRow } = await supabase
+      .from('substitute_applications')
+      .select('id, applicant_teacher')
+      .eq('id', id)
+      .maybeSingle();
+
+    if (existingRow && !isAdmin && existingRow.applicant_teacher !== profile.full_name) {
+      return { success: false, error: '본인이 작성한 신청서만 상태를 변경할 수 있습니다.' };
+    }
+
     const now = new Date().toISOString();
 
     const updatePayload: Record<string, any> = {
@@ -296,16 +334,24 @@ export async function deleteSubstituteApplication(
 ): Promise<{ success: boolean; error?: string }> {
   if (!(await checkTeachingSupportPermission('/teaching-support/substitute'))) throw new Error('결보강 메뉴 접근 권한이 필요합니다.');
   try {
+    const profile = await getCurrentUserProfile();
+    if (!profile || profile.role === 'student') {
+      return { success: false, error: '교직원 권한이 필요합니다.' };
+    }
+    const isAdmin = profile.role === 'admin';
     const supabase = createAdminClient();
 
-    // 1순위: substitute_applications 전용 테이블에서 승인 여부 확인 및 원자적 DELETE
+    // 1순위: substitute_applications 전용 테이블에서 승인/소유자 여부 확인 및 원자적 DELETE
     const { data: targetApp, error: fetchErr } = await supabase
       .from('substitute_applications')
-      .select('id, status')
+      .select('id, status, applicant_teacher')
       .eq('id', id)
       .maybeSingle();
 
     if (!fetchErr && targetApp) {
+      if (!isAdmin && targetApp.applicant_teacher !== profile.full_name) {
+        return { success: false, error: '본인이 작성한 신청서만 삭제할 수 있습니다.' };
+      }
       if (targetApp.status === 'approved') {
         return {
           success: false,
@@ -462,6 +508,10 @@ export async function saveAcademicCalendarConfig(
 ): Promise<{ success: boolean; data?: AcademicCalendarConfig; error?: string }> {
   if (!(await checkTeachingSupportPermission('/teaching-support/substitute'))) throw new Error('결보강 메뉴 접근 권한이 필요합니다.');
   try {
+    const profile = await getCurrentUserProfile();
+    if (!profile || profile.role !== 'admin') {
+      return { success: false, error: '학사일정 설정은 관리자(수업계)만 수정할 수 있습니다.' };
+    }
     const supabase = createAdminClient();
     const storeKey = getCalendarConfigKey(config.academicYear || DEFAULT_YEAR);
 
@@ -550,10 +600,10 @@ export async function verifySubstituteAdminPin(
     const storedPin = typeof data?.value === 'string' ? data.value : (data?.value as any)?.pin || '1234';
     const trimmedInput = pin.trim();
 
-    const isValid = trimmedInput === storedPin || trimmedInput === 'admin' || (storedPin === '1234' && trimmedInput === '0000');
+    const isValid = trimmedInput === storedPin;
     return { success: true, isValid };
   } catch (err: any) {
-    return { success: false, isValid: pin.trim() === '1234', error: err.message };
+    return { success: false, isValid: false, error: err.message };
   }
 }
 
@@ -566,6 +616,10 @@ export async function changeSubstituteAdminPin(
 ): Promise<{ success: boolean; error?: string }> {
   if (!(await checkTeachingSupportPermission('/teaching-support/substitute'))) throw new Error('결보강 메뉴 접근 권한이 필요합니다.');
   try {
+    const profile = await getCurrentUserProfile();
+    if (!profile || profile.role !== 'admin') {
+      return { success: false, error: '관리자만 수업계 비밀번호를 변경할 수 있습니다.' };
+    }
     if (!newPin || newPin.trim().length < 4) {
       return { success: false, error: '새 비밀번호는 최소 4자리 이상이어야 합니다.' };
     }

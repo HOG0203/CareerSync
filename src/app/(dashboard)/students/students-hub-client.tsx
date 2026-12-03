@@ -59,6 +59,7 @@ export function StudentsHubClient({
   const [selectedMajor, setSelectedMajor] = React.useState<string>('all');
   const [selectedClass, setSelectedClass] = React.useState<string>('all');
   const [selectedStatus, setSelectedStatus] = React.useState<string>(searchParams.get('status') || 'all');
+  const [selectedCourse, setSelectedCourse] = React.useState<string>('all');
 
   // 스켈레톤 로딩 상태 (학년도/학년 서버 라우팅 및 학과/반/취업현황 필터링 공통)
   const [isPending, startTransition] = React.useTransition();
@@ -143,6 +144,12 @@ export function StudentsHubClient({
     });
   };
 
+  const handleCourseChange = (newCourse: string) => {
+    triggerClientFilter(() => {
+      setSelectedCourse(newCourse);
+    });
+  };
+
   const isLoading = isNavigating || isPending || isFiltering;
 
   const handleFilteredDataChange = React.useCallback((data: any[] | null) => {
@@ -186,6 +193,19 @@ export function StudentsHubClient({
     { label: '퇴사/포기', value: '퇴사/포기' },
   ];
 
+  // 3-2. 최종진로코스 옵션 추출
+  const courseOptions = React.useMemo(() => {
+    const set = new Set<string>();
+    let hasEmpty = false;
+    initialData.forEach((s) => {
+      const val = (s.employment_status || '').trim();
+      if (val) set.add(val);
+      else hasEmpty = true;
+    });
+    const sorted = Array.from(set).sort((a, b) => a.localeCompare(b, 'ko'));
+    return { items: sorted, hasEmpty };
+  }, [initialData]);
+
   // 학과 변경 시 반 필터 유효성 검사
   React.useEffect(() => {
     if (selectedClass !== 'all' && !classOptions.includes(selectedClass)) {
@@ -193,7 +213,7 @@ export function StudentsHubClient({
     }
   }, [selectedMajor, classOptions, selectedClass]);
 
-  // 4. 상위 필터링된 데이터 (학과, 반, 취업현황 등 구조적 필터링, 검색어는 시트 내장 엔진으로 0ms 즉각 처리)
+  // 4. 상위 필터링된 데이터 (학과, 반, 취업현황, 최종진로코스 등 구조적 필터링, 검색어는 시트 내장 엔진으로 0ms 즉각 처리)
   const filteredData = React.useMemo(() => {
     return initialData.filter((student) => {
       if (selectedMajor !== 'all' && student.major !== selectedMajor) return false;
@@ -208,9 +228,17 @@ export function StudentsHubClient({
           return false;
         }
       }
+      if (selectedCourse !== 'all') {
+        const empStatus = (student.employment_status || '').trim();
+        if (selectedCourse === '__empty__') {
+          if (empStatus !== '') return false;
+        } else if (empStatus !== selectedCourse) {
+          return false;
+        }
+      }
       return true;
     });
-  }, [initialData, selectedMajor, selectedClass, selectedStatus]);
+  }, [initialData, selectedMajor, selectedClass, selectedStatus, selectedCourse]);
 
 
   // 상위 필터 + 아래 시트 열 필터가 모두 반영된 최종 실시간 유효 데이터
@@ -391,6 +419,26 @@ export function StudentsHubClient({
                       {opt.label}
                     </SelectItem>
                   ))}
+                </SelectContent>
+              </Select>
+
+              {/* 최종진로코스 셀렉트 */}
+              <Select value={selectedCourse} onValueChange={handleCourseChange}>
+                <SelectTrigger className="w-[140px] h-9 text-xs font-bold rounded-xl border-slate-200">
+                  <SelectValue placeholder="최종진로코스" />
+                </SelectTrigger>
+                <SelectContent className="rounded-xl">
+                  <SelectItem value="all" className="text-xs font-bold">전체 최종진로코스</SelectItem>
+                  {courseOptions.items.map((c) => (
+                    <SelectItem key={c} value={c} className="text-xs font-medium">
+                      {c}
+                    </SelectItem>
+                  ))}
+                  {courseOptions.hasEmpty && (
+                    <SelectItem value="__empty__" className="text-xs font-medium text-muted-foreground">
+                      미지정
+                    </SelectItem>
+                  )}
                 </SelectContent>
               </Select>
             </div>

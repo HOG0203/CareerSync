@@ -487,6 +487,10 @@ export function WeeklyActivitiesClient({
               </div>
             </div>
           </div>
+          <p className="text-[11px] text-muted-foreground flex items-center gap-1">
+            <Star className="h-3 w-3 fill-amber-400 text-amber-500 shrink-0" />
+            <span>부서 앞 별표(☆)를 누르면 내 부서가 목록 상단에 고정됩니다.</span>
+          </p>
         </CardContent>
       </Card>
 

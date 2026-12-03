@@ -58,6 +58,7 @@ export function StandardSpreadsheetTable({
 
   const {
     filteredData,
+    columnUniqueCounts,
     sortConfig,
     handleSortChange,
     filterOptions,
@@ -164,9 +165,9 @@ export function StandardSpreadsheetTable({
             )}
             {isColumnFilterActive && (
               <div className="flex items-center gap-1.5 pl-1 animate-in fade-in">
-                <Badge variant="secondary" className="bg-blue-100/80 text-blue-800 border-blue-200 text-[11px] font-bold py-0.5 px-2">
+                <Badge variant="secondary" className="bg-blue-100/80 text-blue-800 border-blue-200 text-[11px] font-bold py-0.5 px-2 tabular-nums">
                   <Filter className="h-3 w-3 mr-1 text-blue-600" />
-                  열 필터 적용 중 ({Object.keys(columnFilters).filter(k => columnFilters[k] !== undefined).length}개 열)
+                  필터 결과 {filteredData.length}건 ({Object.keys(columnFilters).filter(k => columnFilters[k] !== undefined).length}개 열)
                 </Badge>
                 <Button 
                   variant="ghost" 
@@ -177,6 +178,11 @@ export function StandardSpreadsheetTable({
                   <X className="h-3 w-3 mr-1" /> 열 필터 초기화
                 </Button>
               </div>
+            )}
+            {!isColumnFilterActive && isSearchActive && (
+              <Badge variant="secondary" className="bg-slate-200/70 text-slate-700 text-[11px] font-bold py-0.5 px-2 tabular-nums">
+                검색 결과 {filteredData.length}건
+              </Badge>
             )}
           </div>
           {selectedRowIds.length > 0 && (
@@ -218,6 +224,10 @@ export function StandardSpreadsheetTable({
                     hideCheckbox={hideCheckbox}
                     sortConfig={sortConfig}
                     onSortChange={handleSortChange}
+                    filteredCount={filteredData.length}
+                    totalCount={initialData.length}
+                    columnUniqueCounts={columnUniqueCounts}
+                    showUniqueCounts={isColumnFilterActive || isSearchActive}
                   />
               <tbody>
                 {(() => {

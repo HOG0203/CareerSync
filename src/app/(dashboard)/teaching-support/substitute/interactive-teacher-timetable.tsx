@@ -465,13 +465,14 @@ export function InteractiveTeacherTimetable({
                           {specialDay && (() => {
                             const hasOverrides = Boolean(specialDay.periodOverrides && Object.keys(specialDay.periodOverrides).length > 0);
                             const isShift = Boolean(specialDay.periodOverrides && specialDay.periodOverrides[1] === 2 && specialDay.periodOverrides[6] === 7);
+                            const isPureShortened = Boolean(specialDay.shortenedPeriods && specialDay.targetDayOfWeek === d.key && !hasOverrides);
                             let label = specialDay.targetDayOfWeek !== d.key 
                               ? `${specialDay.targetDayOfWeek}요일 수업` 
                               : '교시 변형';
 
                             if (isShift) {
                               label = `🔀 ${specialDay.targetDayOfWeek} 2~7교시`;
-                            } else if (specialDay.shortenedPeriods && specialDay.targetDayOfWeek === d.key) {
+                            } else if (isPureShortened) {
                               label = `⏰ ${specialDay.shortenedPeriods}교시 단축`;
                             } else if (hasOverrides && specialDay.periodOverrides) {
                               const targetP = Number(Object.keys(specialDay.periodOverrides)[0]) || 6;
@@ -480,20 +481,32 @@ export function InteractiveTeacherTimetable({
                             }
 
                             return (
-                              <span
-                                className={cn(
-                                  "px-1.5 py-0.2 rounded text-[9px] font-black border truncate max-w-[95px] flex items-center gap-0.5",
-                                  isShift
-                                    ? "bg-indigo-100 text-indigo-900 border-indigo-300"
-                                    : hasOverrides
-                                    ? "bg-blue-100 text-blue-900 border-blue-200"
-                                    : "bg-indigo-100 text-indigo-800 border-indigo-200"
+                              <div className="flex flex-col items-center gap-0.5">
+                                <span
+                                  className={cn(
+                                    "px-1.5 py-0.2 rounded text-[9px] font-black border truncate max-w-[95px] flex items-center gap-0.5",
+                                    isShift
+                                      ? "bg-indigo-100 text-indigo-900 border-indigo-300"
+                                      : isPureShortened
+                                      ? "bg-amber-100 text-amber-900 border-amber-300"
+                                      : hasOverrides
+                                      ? "bg-blue-100 text-blue-900 border-blue-200"
+                                      : "bg-indigo-100 text-indigo-800 border-indigo-200"
+                                  )}
+                                  title={specialDay.description || `${specialDay.targetDayOfWeek}요일 시간표 운영`}
+                                >
+                                  <ArrowLeftRight className="h-2.5 w-2.5" />
+                                  {label}
+                                </span>
+                                {!isPureShortened && Boolean(specialDay.shortenedPeriods) && (
+                                  <span
+                                    className="px-1.5 py-0.2 rounded text-[9px] font-black border truncate max-w-[95px] bg-amber-100 text-amber-900 border-amber-300"
+                                    title={`${specialDay.shortenedPeriods}교시 단축수업`}
+                                  >
+                                    ⏰ {specialDay.shortenedPeriods}교시 단축
+                                  </span>
                                 )}
-                                title={specialDay.description || `${specialDay.targetDayOfWeek}요일 시간표 운영`}
-                              >
-                                <ArrowLeftRight className="h-2.5 w-2.5" />
-                                {label}
-                              </span>
+                              </div>
                             );
                           })()}
                         </div>
@@ -563,8 +576,8 @@ export function InteractiveTeacherTimetable({
                   const hasClassEvent = classEvents.length > 0;
                   const mainClassEvent = classEvents[0];
 
-                  // 3. 결보강 / 교체 승인 또는 신청된 변동 슬롯이 존재하는 경우
-                  const effectiveInfo = effectiveSlotMap[cellKey] || effectiveSlotMap[slotKey];
+                  // 3. 결보강 / 교체 승인 또는 신청된 변동 슬롯이 존재하는 경우 (실제 달력 요일 cellKey 기준으로만 매칭)
+                  const effectiveInfo = effectiveSlotMap[cellKey];
 
                   // 🌟 시간강사 상시보강 편성 슬롯 검사 (원래 교사의 보강 완료 상태 -> 교체 및 추가 보강 일체 불가 🔒)
                   const instructorInfo = selectedTeacherName

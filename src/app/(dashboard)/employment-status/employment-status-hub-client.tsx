@@ -95,6 +95,7 @@ export function EmploymentStatusHubClient({
   const [selectedMajor, setSelectedMajor] = React.useState<string>('all');
   const [selectedClass, setSelectedClass] = React.useState<string>('all');
   const [selectedStatus, setSelectedStatus] = React.useState<string>('all');
+  const [selectedCourse, setSelectedCourse] = React.useState<string>('all');
 
   // 자유 커스텀 조건 조합 검색 상태
   const [customRule, setCustomRule] = React.useState<CustomRule | null>(null);
@@ -179,18 +180,16 @@ export function EmploymentStatusHubClient({
     });
   }, [students]);
 
-  // 1.5 진로코스 옵션 추출
+  // 1.5 진로코스 옵션 추출 (전학년 최종진로코스 employment_status 기준)
   const courseOptions = React.useMemo(() => {
-    const DEFAULT_COURSES = [
-      '청솔반', '취업맞춤반', '중견기업반', '반도체아카데미반', '혁신인재반',
-      '부사관반', '일학습병행', '계약학과', '도제반', '아우스빌둥',
-      '일반취업', '기술사관', '군특성화', '운동부', '기능생', '진학', '입대', '기타'
-    ];
-    const set = new Set<string>(DEFAULT_COURSES);
+    const set = new Set<string>();
+    let hasEmpty = false;
     students.forEach((s) => {
-      if (s.career_course && s.career_course.trim()) set.add(s.career_course.trim());
+      const val = s.employment_status?.trim() || '';
+      if (val) set.add(val);
+      else hasEmpty = true;
     });
-    return Array.from(set);
+    return { items: Array.from(set).sort((a, b) => a.localeCompare(b, 'ko')), hasEmpty };
   }, [students]);
 
   // 2. 반 옵션 추출
@@ -247,9 +246,18 @@ export function EmploymentStatusHubClient({
         }
       }
 
+      if (selectedCourse !== 'all') {
+        const courseVal = student.employment_status?.trim() || '';
+        if (selectedCourse === '__empty__') {
+          if (courseVal !== '') return false;
+        } else if (courseVal !== selectedCourse) {
+          return false;
+        }
+      }
+
       return true;
     });
-  }, [students, selectedMajor, selectedClass, selectedStatus, isLowerGrade]);
+  }, [students, selectedMajor, selectedClass, selectedStatus, selectedCourse, isLowerGrade]);
 
 
   // 4-0. 검색 인덱스 맵 사전 구축 (키워드 검색 시 0.001ms 초고속 필터링)
@@ -559,6 +567,28 @@ export function EmploymentStatusHubClient({
                 </SelectContent>
               </Select>
 
+              {/* 최종진로코스 셀렉트 */}
+              <Select value={selectedCourse} onValueChange={setSelectedCourse}>
+                <SelectTrigger className="w-[135px] h-9 text-xs font-bold rounded-xl border-slate-200">
+                  <SelectValue placeholder="최종진로코스" />
+                </SelectTrigger>
+                <SelectContent className="rounded-xl">
+                  <SelectItem value="all" className="text-xs font-bold">
+                    전체 최종진로코스
+                  </SelectItem>
+                  {courseOptions.items.map((c) => (
+                    <SelectItem key={c} value={c} className="text-xs font-medium">
+                      {c}
+                    </SelectItem>
+                  ))}
+                  {courseOptions.hasEmpty && (
+                    <SelectItem value="__empty__" className="text-xs font-medium text-muted-foreground">
+                      미지정
+                    </SelectItem>
+                  )}
+                </SelectContent>
+              </Select>
+
               {/* 자유 커스텀 조건 조합 검색 버튼 */}
               <Button
                 type="button"
@@ -730,7 +760,7 @@ export function EmploymentStatusHubClient({
         currentRule={customRule}
         allCertificates={allCertificates}
         allMajors={majorOptions}
-        allCourses={courseOptions}
+        allCourses={courseOptions.items}
         allStudents={filteredData}
         rankingMap={rankingMap}
       />

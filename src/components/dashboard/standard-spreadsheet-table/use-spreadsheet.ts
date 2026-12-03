@@ -742,9 +742,39 @@ export function useSpreadsheet({
     requestScrollToCell(row, col);
   }, [editingCell, selectionStart, selectionEnd, filteredData, columns, handleDelete, handleCopy, handlePaste, handleUndo, handleRedo, requestScrollToCell])
 
+  const columnUniqueCounts = React.useMemo(() => {
+    const counts: Record<string, number> = {};
+    const sets: Record<string, Set<string>> = {};
+    columns.forEach(c => {
+      if (c.type !== 'action') sets[c.key] = new Set();
+    });
+
+    filteredData.forEach(row => {
+      columns.forEach(col => {
+        if (col.type === 'action') return;
+        const val = row[col.key];
+        if (Array.isArray(val)) {
+          val.forEach((v: any) => {
+            const s = String(v ?? '').trim();
+            if (s && s !== '-') sets[col.key].add(s);
+          });
+        } else {
+          const s = String(val ?? '').trim();
+          if (s && s !== '-') sets[col.key].add(s);
+        }
+      });
+    });
+
+    Object.keys(sets).forEach(k => {
+      counts[k] = sets[k].size;
+    });
+    return counts;
+  }, [filteredData, columns]);
+
   return {
     data,
     filteredData,
+    columnUniqueCounts,
     sortConfig,
     handleSortChange,
     filterOptions,

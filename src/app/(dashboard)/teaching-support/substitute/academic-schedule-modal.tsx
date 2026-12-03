@@ -2422,40 +2422,51 @@ export function AcademicScheduleModal({
                           {cDay.specialDays.map(s => {
                             const hasOverrides = Boolean(s.periodOverrides && Object.keys(s.periodOverrides).length > 0);
                             const isShift = Boolean(s.periodOverrides && s.periodOverrides[1] === 2 && s.periodOverrides[6] === 7);
-                            const shortSuffix = s.shortenedPeriods ? `+${s.shortenedPeriods}교시단축` : '';
-                            let label = `🔄 ${s.targetDayOfWeek}요일대체${shortSuffix}`;
+                            const origDay = s.originalDayOfWeek || getDayOfWeekFromDate(s.date);
+                            const isPureShortened = Boolean(s.shortenedPeriods && (!s.targetDayOfWeek || s.targetDayOfWeek === origDay) && !hasOverrides);
+
+                            let label = `🔄 ${s.targetDayOfWeek}요일대체`;
                             let tooltip = s.description || `${s.targetDayOfWeek}요일 대체${s.shortenedPeriods ? ` (${s.shortenedPeriods}교시 단축)` : ''}`;
 
                             if (isShift) {
-                              label = `🔀 ${s.targetDayOfWeek} 2~7교시${s.shortenedPeriods && s.shortenedPeriods < 7 ? `(${s.shortenedPeriods}단축)` : ''}`;
+                              label = `🔀 ${s.targetDayOfWeek} 2~7교시`;
                               tooltip = s.description || `${s.targetDayOfWeek}요일 2~7교시 시수확보 대체 운영${s.shortenedPeriods ? ` (${s.shortenedPeriods}교시 단축)` : ''}`;
-                            } else if (s.shortenedPeriods && (!s.targetDayOfWeek || s.targetDayOfWeek === (s.originalDayOfWeek || getDayOfWeekFromDate(s.date))) && !hasOverrides) {
+                            } else if (isPureShortened) {
                               label = `⏰ ${s.shortenedPeriods}교시단축`;
                               tooltip = s.description || `${s.shortenedPeriods}교시 단축`;
                             } else if (hasOverrides && s.periodOverrides) {
                               const targetP = Number(Object.keys(s.periodOverrides)[0]) || 6;
                               const srcP = Number(s.periodOverrides[targetP]) || 5;
-                              label = `🔗 ${srcP}~${targetP}교시 연속${shortSuffix}`;
+                              label = `🔗 ${srcP}~${targetP}교시 연속`;
                               tooltip = s.description || `[연속수업] ${srcP}교시 수업 ➔ ${targetP}교시 연속 진행${s.shortenedPeriods ? ` (${s.shortenedPeriods}교시 단축)` : ''}`;
                             }
 
                             return (
-                              <div
-                                key={s.id}
-                                className={cn(
-                                  "px-1.5 py-0.5 rounded text-[9.5px] font-bold truncate border",
-                                  isShift
-                                    ? "bg-indigo-100 text-indigo-900 border-indigo-300"
-                                    : (s.shortenedPeriods && s.targetDayOfWeek === (s.originalDayOfWeek || getDayOfWeekFromDate(s.date)))
-                                    ? "bg-amber-100 text-amber-900 border-amber-300" 
-                                    : hasOverrides
-                                    ? "bg-blue-100 text-blue-900 border-blue-200"
-                                    : "bg-indigo-100 text-indigo-900 border-indigo-200"
+                              <React.Fragment key={s.id}>
+                                <div
+                                  className={cn(
+                                    "px-1.5 py-0.5 rounded text-[9.5px] font-bold truncate border",
+                                    isShift
+                                      ? "bg-indigo-100 text-indigo-900 border-indigo-300"
+                                      : isPureShortened
+                                      ? "bg-amber-100 text-amber-900 border-amber-300"
+                                      : hasOverrides
+                                      ? "bg-blue-100 text-blue-900 border-blue-200"
+                                      : "bg-indigo-100 text-indigo-900 border-indigo-200"
+                                  )}
+                                  title={tooltip}
+                                >
+                                  {label}
+                                </div>
+                                {!isPureShortened && Boolean(s.shortenedPeriods) && (
+                                  <div
+                                    className="px-1.5 py-0.5 rounded text-[9.5px] font-bold truncate border bg-amber-100 text-amber-900 border-amber-300"
+                                    title={`${s.shortenedPeriods}교시 단축수업`}
+                                  >
+                                    ⏰ {s.shortenedPeriods}교시단축
+                                  </div>
                                 )}
-                                title={tooltip}
-                              >
-                                {label}
-                              </div>
+                              </React.Fragment>
                             );
                           })}
 
@@ -3831,12 +3842,12 @@ export function AcademicScheduleModal({
                             const shortSuffix = s.shortenedPeriods ? ` + ${s.shortenedPeriods}교시 단축` : '';
 
                             const desc = isShift
-                              ? `${s.targetDayOfWeek} 2~7교시 시수확보${shortSuffix}`
+                              ? `${s.targetDayOfWeek} 2~7교시 시수확보`
                               : isPureShort 
                               ? `${s.shortenedPeriods}교시 단축` 
                               : hasOverrides 
-                                ? `${s.description || '교시 연속/변형'}${!s.description && shortSuffix ? shortSuffix : ''}` 
-                                : `${s.targetDayOfWeek} 대체${shortSuffix}`;
+                                ? `${s.description || '교시 연속/변형'}` 
+                                : `${s.targetDayOfWeek}요일 대체`;
 
                             const fullDesc = isShift
                               ? (s.description || `${s.targetDayOfWeek}요일 2~7교시 시수확보 대체${shortSuffix}`)
@@ -3859,11 +3870,22 @@ export function AcademicScheduleModal({
                                 <button
                                   type="button"
                                   onClick={() => isPureShort ? handleDayModalPrefillShortened(s) : handleDayModalPrefillSwapDay(s)}
-                                  className="flex items-center gap-1.5 cursor-pointer truncate text-left flex-1"
+                                  className="flex flex-col items-start gap-0.5 cursor-pointer truncate text-left flex-1"
                                   title="클릭하여 수정"
                                 >
-                                  <span>{isShift ? '🔀' : (isPureShort ? '⏰' : (hasOverrides ? '🔗' : '🔄'))}</span>
-                                  <span className="truncate">{desc}</span>
+                                  <span className="flex items-center gap-1.5 truncate max-w-full">
+                                    <span>{isShift ? '🔀' : (isPureShort ? '⏰' : (hasOverrides ? '🔗' : '🔄'))}</span>
+                                    <span className="truncate">{desc}</span>
+                                  </span>
+                                  {!isPureShort && Boolean(s.shortenedPeriods) && (
+                                    <span className={cn(
+                                      "flex items-center gap-1 text-[11px] font-bold",
+                                      isEditing ? "text-amber-100" : "text-amber-700"
+                                    )}>
+                                      <span>⏰</span>
+                                      <span>{s.shortenedPeriods}교시 단축</span>
+                                    </span>
+                                  )}
                                 </button>
                                 <div className="flex items-center gap-1 shrink-0">
                                   {Boolean(s.shortenedPeriods && (isSwap || hasOverrides)) && (

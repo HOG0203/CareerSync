@@ -18,6 +18,7 @@ const PAGE_NAME_MAP: Record<string, string> = {
   '/merit-demerit': '상벌점 관리',
   '/labor-education': '노동인권교육',
   '/student-accounts': '학생 계정 관리',
+  '/teaching-support/weekly-activities': '주간교육활동',
   '/teaching-support/timetable': '시간표 조회/관리',
   '/teaching-support/substitute': '결보강 처리',
   '/teaching-support/substitute/admin': '결보강 승인/관리',
