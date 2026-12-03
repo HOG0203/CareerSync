@@ -30,7 +30,7 @@ import { StudentEmploymentData } from '@/lib/data';
 import { BUSINESS_TYPE_OPTIONS } from '@/lib/types';
 import { EmploymentStatusGrid, CustomRule } from './employment-status-grid';
 import { CustomCombinationModal } from './custom-combination-modal';
-import { getMajorOrderIndex } from '@/lib/student-utils';
+import { getMajorOrderIndex, sortCourseOptions } from '@/lib/student-utils';
 import { cn } from '@/lib/utils';
 
 
@@ -189,7 +189,7 @@ export function EmploymentStatusHubClient({
       if (val) set.add(val);
       else hasEmpty = true;
     });
-    return { items: Array.from(set).sort((a, b) => a.localeCompare(b, 'ko')), hasEmpty };
+    return { items: sortCourseOptions(set), hasEmpty };
   }, [students]);
 
   // 2. 반 옵션 추출

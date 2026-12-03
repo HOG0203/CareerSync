@@ -122,5 +122,43 @@ export function parseCSVText(csvText: string): string[][] {
   return rows;
 }
 
+const COURSE_SORT_ORDER: string[] = [
+  '청솔반',
+  '중견기업반',
+  '반도체아카데미반',
+  '혁신인재반',
+  '취업맞춤반',
+  '부사관반',
+  '도제반',
+  '군특성화반',
+  '군특성화',
+  '아우스빌둥',
+  '일학습병행',
+  '계약학과',
+  '기술사관',
+  '일반취업',
+  '기능생',
+  '운동부',
+  '진학',
+  '입대',
+  '기타',
+  '기타(직접입력)',
+];
+
+/**
+ * 최종진로코스 목록을 지정된 우선순위에 따라 정렬합니다.
+ */
+export function sortCourseOptions(courses: Iterable<string>): string[] {
+  return Array.from(courses).sort((a, b) => {
+    const idxA = COURSE_SORT_ORDER.indexOf(a);
+    const idxB = COURSE_SORT_ORDER.indexOf(b);
+    if (idxA !== -1 && idxB !== -1) return idxA - idxB;
+    if (idxA !== -1) return -1;
+    if (idxB !== -1) return 1;
+    return a.localeCompare(b, 'ko');
+  });
+}
+
+
 
 

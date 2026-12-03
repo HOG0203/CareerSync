@@ -23,7 +23,7 @@ import { StudentTable } from './student-table';
 import { ImportButton } from './import-button';
 import { ExportButton } from './export-button';
 import { MasterCertificate } from '@/app/(dashboard)/admin/settings/actions';
-import { getMajorOrderIndex } from '@/lib/student-utils';
+import { getMajorOrderIndex, sortCourseOptions } from '@/lib/student-utils';
 import { StudentsTableSkeleton } from './students-skeleton';
 
 interface StudentsHubClientProps {
@@ -202,8 +202,7 @@ export function StudentsHubClient({
       if (val) set.add(val);
       else hasEmpty = true;
     });
-    const sorted = Array.from(set).sort((a, b) => a.localeCompare(b, 'ko'));
-    return { items: sorted, hasEmpty };
+    return { items: sortCourseOptions(set), hasEmpty };
   }, [initialData]);
 
   // 학과 변경 시 반 필터 유효성 검사
