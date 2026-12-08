@@ -136,6 +136,7 @@ export function PatrolReportClient({
 
   // 빠른 선택 상태
   const [selectedTraineeId, setSelectedTraineeId] = React.useState<string>('');
+  const [selectedCompanyKey, setSelectedCompanyKey] = React.useState<string>('');
   const [searchKeyword, setSearchKeyword] = React.useState<string>('');
 
   // 문서 데이터 상태
@@ -220,24 +221,71 @@ export function PatrolReportClient({
     }
   }, []);
 
-  const filteredTrainees = React.useMemo(() => {
-    const q = searchKeyword.trim().toLowerCase();
-    if (!q) return trainees;
-    return trainees.filter(
-      (t) =>
-        t.studentName.toLowerCase().includes(q) ||
-        t.companyName.toLowerCase().includes(q) ||
-        t.major.toLowerCase().includes(q)
+  // 업체별 현재 현장실습 진행중 학생 그룹
+  const companyGroups = React.useMemo(() => {
+    const map = new Map<
+      string,
+      { companyName: string; companyAddress: string; students: TraineeOption[] }
+    >();
+    trainees.forEach((t) => {
+      const existing = map.get(t.companyName);
+      if (existing) {
+        existing.students.push(t);
+        if (!existing.companyAddress && t.companyAddress) {
+          existing.companyAddress = t.companyAddress;
+        }
+      } else {
+        const comp = companies.find((c) => c.name === t.companyName);
+        map.set(t.companyName, {
+          companyName: t.companyName,
+          companyAddress: t.companyAddress || comp?.location || '',
+          students: [t],
+        });
+      }
+    });
+    return Array.from(map.values()).sort((a, b) =>
+      a.companyName.localeCompare(b.companyName, 'ko')
     );
-  }, [trainees, searchKeyword]);
+  }, [trainees, companies]);
 
-  // 현장실습생 선택 시 자동 채우기
+  const filteredCompanyGroups = React.useMemo(() => {
+    const q = searchKeyword.trim().toLowerCase();
+    if (!q) return companyGroups;
+    return companyGroups.filter(
+      (g) =>
+        g.companyName.toLowerCase().includes(q) ||
+        g.students.some(
+          (s) =>
+            s.studentName.toLowerCase().includes(q) ||
+            s.major.toLowerCase().includes(q)
+        )
+    );
+  }, [companyGroups, searchKeyword]);
+
+  // 기업 선택 시 해당 기업의 현재 현장실습 진행중 학생 전체 자동 적용
+  const handleSelectCompanyGroup = React.useCallback(
+    (targetCompanyName: string) => {
+      const group = companyGroups.find((g) => g.companyName === targetCompanyName);
+      if (!group) return;
+      setSelectedCompanyKey(group.companyName);
+      setSelectedTraineeId(group.students[0]?.id || '');
+      setCompanyName(group.companyName);
+      if (group.companyAddress) {
+        setCompanyAddress(group.companyAddress);
+      }
+      setTraineeText(group.students.map((s) => s.formattedLabel).join(', '));
+    },
+    [companyGroups]
+  );
+
+  // 현장실습생 개별 선택 시 자동 채우기
   const handleSelectTrainee = React.useCallback(
     (traineeId: string) => {
       setSelectedTraineeId(traineeId);
       const found = trainees.find((t) => t.id === traineeId);
       if (!found) return;
 
+      setSelectedCompanyKey(found.companyName);
       setCompanyName(found.companyName);
       if (found.companyAddress) {
         setCompanyAddress(found.companyAddress);
@@ -251,17 +299,21 @@ export function PatrolReportClient({
     [trainees, companies]
   );
 
-  // 검색어 입력 시 정확히 일치하는 학생이 1명이면 즉시 자동 입력
+  // 검색어 입력 시: 기업명이 정확히 일치하면 해당 기업 학생 전체 적용, 학생명이 정확히 일치(1명)하면 해당 학생 적용
   const handleSearchChange = (value: string) => {
     setSearchKeyword(value);
     const trimmed = value.trim();
     if (!trimmed) return;
 
-    const exactMatches = trainees.filter(
-      (t) => t.studentName === trimmed || t.companyName === trimmed
-    );
-    if (exactMatches.length === 1) {
-      handleSelectTrainee(exactMatches[0].id);
+    const exactCompany = companyGroups.find((g) => g.companyName === trimmed);
+    if (exactCompany) {
+      handleSelectCompanyGroup(exactCompany.companyName);
+      return;
+    }
+
+    const exactStudents = trainees.filter((t) => t.studentName === trimmed);
+    if (exactStudents.length === 1) {
+      handleSelectTrainee(exactStudents[0].id);
     }
   };
 
@@ -447,6 +499,7 @@ export function PatrolReportClient({
   const handleReset = () => {
     localStorage.removeItem(STORAGE_KEY);
     setSelectedTraineeId('');
+    setSelectedCompanyKey('');
     setCompanyName('');
     setGuidanceDate(todayIso);
     setGuidanceTime('14:00');
@@ -628,7 +681,7 @@ export function PatrolReportClient({
             activeTab === 'edit' ? 'block' : 'hidden lg:block'
           )}
         >
-          {/* 1. 현장실습생 빠른 불러오기 */}
+          {/* 1. 현장실습 DB 빠른 불러오기 (기업 검색 시 해당 실습생 전체 적용) */}
           <Card className="p-4 rounded-2xl border-slate-200/80 shadow-sm space-y-3 bg-gradient-to-br from-emerald-50/40 to-white">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
@@ -636,56 +689,79 @@ export function PatrolReportClient({
                 <h2 className="text-sm font-bold text-slate-800">현장실습 DB 자동 불러오기</h2>
               </div>
               <Badge variant="outline" className="text-[10px] bg-white">
-                {trainees.length}명 연동됨
+                진행중 {trainees.length}명 · {companyGroups.length}개 업체
               </Badge>
             </div>
 
             <div className="space-y-2">
               <Input
-                placeholder="학생명, 업체명, 학과 검색 (예: 유은혁)..."
+                placeholder="업체명 또는 학생명 검색 (기업 선택 시 진행중 학생 전체 적용)..."
                 value={searchKeyword}
                 onChange={(e) => handleSearchChange(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && filteredCompanyGroups.length === 1) {
+                    e.preventDefault();
+                    handleSelectCompanyGroup(filteredCompanyGroups[0].companyName);
+                  }
+                }}
                 className="h-8.5 text-xs bg-white rounded-xl"
               />
-              {searchKeyword.trim() && filteredTrainees.length > 0 && (
-                <div className="max-h-36 overflow-y-auto space-y-1 rounded-xl border border-emerald-200/70 bg-white p-1.5">
-                  {filteredTrainees.slice(0, 8).map((t) => (
-                    <button
-                      key={t.id}
-                      type="button"
-                      onClick={() => handleSelectTrainee(t.id)}
+              {searchKeyword.trim() && filteredCompanyGroups.length > 0 && (
+                <div className="max-h-48 overflow-y-auto space-y-1.5 rounded-xl border border-emerald-200/70 bg-white p-1.5">
+                  {filteredCompanyGroups.slice(0, 8).map((g) => (
+                    <div
+                      key={g.companyName}
                       className={cn(
-                        'w-full text-left px-2.5 py-1.5 rounded-lg text-xs transition-colors flex items-center justify-between gap-2',
-                        selectedTraineeId === t.id
-                          ? 'bg-emerald-50 text-emerald-800 font-semibold'
-                          : 'hover:bg-slate-50 text-slate-700'
+                        'rounded-lg border p-2 transition-colors space-y-1',
+                        selectedCompanyKey === g.companyName
+                          ? 'bg-emerald-50/70 border-emerald-300'
+                          : 'bg-slate-50/50 border-slate-200/70'
                       )}
                     >
-                      <span className="truncate">
-                        <span className="font-semibold">{t.companyName}</span>
-                        <span className="text-slate-500 ml-1.5">· {t.formattedLabel}</span>
-                      </span>
-                      <span className="text-[10px] text-emerald-600 shrink-0 font-semibold">
-                        적용
-                      </span>
-                    </button>
+                      <button
+                        type="button"
+                        onClick={() => handleSelectCompanyGroup(g.companyName)}
+                        className="w-full text-left flex items-center justify-between gap-2 group"
+                      >
+                        <span className="text-xs font-bold text-slate-800 group-hover:text-emerald-700 truncate">
+                          {g.companyName} ({g.students.length}명)
+                        </span>
+                        <span className="text-[10.5px] text-emerald-700 font-bold shrink-0 bg-emerald-100/80 px-2 py-0.5 rounded-md">
+                          전체 적용
+                        </span>
+                      </button>
+                      <div className="flex flex-wrap gap-1">
+                        {g.students.map((st) => (
+                          <button
+                            key={st.id}
+                            type="button"
+                            onClick={() => handleSelectTrainee(st.id)}
+                            className="text-[10.5px] px-1.5 py-0.5 rounded bg-white border border-slate-200 text-slate-600 hover:border-emerald-400 hover:text-emerald-700"
+                          >
+                            {st.formattedLabel}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
                   ))}
                 </div>
               )}
-              <Select value={selectedTraineeId} onValueChange={handleSelectTrainee}>
+              <Select value={selectedCompanyKey} onValueChange={handleSelectCompanyGroup}>
                 <SelectTrigger className="h-9 text-xs bg-white rounded-xl">
-                  <SelectValue placeholder="현장실습생을 선택하면 기관·주소·학생이 자동 입력됩니다" />
+                  <SelectValue placeholder="현장실습 기업을 선택하면 진행중 학생 전체가 자동 입력됩니다" />
                 </SelectTrigger>
                 <SelectContent className="max-h-72">
-                  {filteredTrainees.length === 0 ? (
+                  {filteredCompanyGroups.length === 0 ? (
                     <div className="p-3 text-xs text-slate-400 text-center">
-                      일치하는 현장실습생이 없습니다.
+                      현재 현장실습 진행중인 업체가 없습니다.
                     </div>
                   ) : (
-                    filteredTrainees.map((t) => (
-                      <SelectItem key={t.id} value={t.id} className="text-xs">
-                        <span className="font-semibold">{t.companyName}</span>
-                        <span className="text-slate-500 ml-1.5">· {t.formattedLabel}</span>
+                    filteredCompanyGroups.map((g) => (
+                      <SelectItem key={g.companyName} value={g.companyName} className="text-xs">
+                        <span className="font-semibold">{g.companyName}</span>
+                        <span className="text-slate-500 ml-1.5">
+                          ({g.students.length}명 · {g.students.map((s) => s.studentName).join(', ')})
+                        </span>
                       </SelectItem>
                     ))
                   )}

@@ -12,6 +12,30 @@ export const metadata = {
   description: '서식 9 현장실습 순회지도 결과보고서 자동 작성 및 2페이지 A4 공문서 출력',
 };
 
+/**
+ * field-training-client.tsx와 동일한 기준의 현재 현장실습 진행중('ongoing') 판별
+ * - 복교, 실습예정(start_date > today), 실습완료(end_date <= today), 채용전환 완료 제외
+ */
+function isOngoingFieldTraining(r: any, todayStr: string): boolean {
+  if (!r || !(r.company || '').trim()) return false;
+  if (r.hiring_status === '복교') return false;
+
+  if (r.start_date && r.start_date > todayStr) {
+    return false;
+  }
+
+  if (r.hiring_status === '채용전환') {
+    const convDate = r.conversion_date || r.end_date;
+    return Boolean(convDate && convDate > todayStr);
+  }
+
+  if (r.end_date && r.end_date <= todayStr) {
+    return false;
+  }
+
+  return true;
+}
+
 export default async function PatrolReportPage() {
   const userProfile = await getCurrentUserProfile();
   if (!userProfile || userProfile.role === 'student') {
@@ -24,25 +48,21 @@ export default async function PatrolReportPage() {
   }
 
   const supabase = createAdminClient();
-  const [settings, { data: trainingRows }, { data: studentRows }, { data: companyRows }] =
-    await Promise.all([
-      getSystemSettings(),
-      supabase
-        .from('field_training_records')
-        .select(
-          'id, company, start_date, end_date, hiring_status, students!inner(id, student_name, graduation_year, major, class_info, student_number)'
-        )
-        .order('start_date', { ascending: false }),
-      supabase
-        .from('students')
-        .select(
-          'id, student_name, graduation_year, major, class_info, student_number, student_employments(company, employment_status, business_type)'
-        )
-        .order('student_name'),
-      supabase.from('companies').select('id, name, location').order('name'),
-    ]);
+  const [settings, { data: trainingRows }, { data: companyRows }] = await Promise.all([
+    getSystemSettings(),
+    supabase
+      .from('field_training_records')
+      .select(
+        'id, company, start_date, end_date, conversion_date, hiring_status, students!inner(id, student_name, graduation_year, major, class_info, student_number)'
+      )
+      .order('start_date', { ascending: false }),
+    supabase.from('companies').select('id, name, location').order('name'),
+  ]);
 
   const baseYear = settings?.baseYear ?? 2026;
+  // 한국 시간(KST) 기준 오늘 날짜 YYYY-MM-DD
+  const todayStr = new Date(Date.now() + 9 * 60 * 60 * 1000).toISOString().slice(0, 10);
+
   const companyLocationMap = new Map<string, string>();
   const companies: CompanyOption[] = (companyRows || []).map((c: any) => {
     const name = (c.name || '').trim();
@@ -56,17 +76,15 @@ export default async function PatrolReportPage() {
   const seenKeys = new Set<string>();
   const trainees: TraineeOption[] = [];
 
-  const pushStudentOption = (
-    id: string,
-    s: any,
-    companyName: string,
-    statusLabel: string,
-    isFieldTraining: boolean
-  ) => {
+  (trainingRows || []).forEach((row: any) => {
+    if (!isOngoingFieldTraining(row, todayStr)) return;
+    const s = row.students;
     if (!s) return;
+
     const grade = 4 - ((s.graduation_year || baseYear + 1) - baseYear);
     if (grade < 1 || grade > 3) return;
-    const cleanCompany = (companyName || '').trim();
+
+    const cleanCompany = (row.company || '').trim();
     const dedupeKey = `${s.id}::${cleanCompany}`;
     if (seenKeys.has(dedupeKey)) return;
     seenKeys.add(dedupeKey);
@@ -78,7 +96,7 @@ export default async function PatrolReportPage() {
       .join(' ');
 
     trainees.push({
-      id,
+      id: `ft-${row.id}`,
       studentId: s.id,
       studentName: s.student_name || '',
       major: s.major || '',
@@ -87,42 +105,10 @@ export default async function PatrolReportPage() {
       studentNumber: s.student_number || '',
       companyName: cleanCompany,
       companyAddress: companyLocationMap.get(cleanCompany) || '',
-      hiringStatus: statusLabel,
-      isFieldTraining,
+      hiringStatus: row.hiring_status || '진행중',
+      isFieldTraining: true,
       formattedLabel,
     });
-  };
-
-  // 1) 현장실습 기록(field_training_records) 중 '진행중' / '채용전환'만 포함 ('복교' 제외)
-  (trainingRows || []).forEach((row: any) => {
-    const status = (row.hiring_status || '').trim();
-    if ((row.company || '').trim() && (status === '진행중' || status === '채용전환' || status === '현장실습')) {
-      pushStudentOption(
-        `ft-${row.id}`,
-        row.students,
-        row.company,
-        status,
-        true
-      );
-    }
-  });
-
-  // 2) 학생 취업 현황(student_employments) 중 '취업' 확정 학생만 포함 ('채용진행중', '퇴사/포기' 등 제외)
-  (studentRows || []).forEach((s: any) => {
-    const emp = Array.isArray(s.student_employments)
-      ? s.student_employments[0]
-      : s.student_employments;
-    const empCompany = (emp?.company || '').trim();
-    const businessType = (emp?.business_type || '').trim();
-    if (empCompany && businessType === '취업') {
-      pushStudentOption(
-        `emp-${s.id}`,
-        s,
-        empCompany,
-        businessType,
-        false
-      );
-    }
   });
 
   return (
