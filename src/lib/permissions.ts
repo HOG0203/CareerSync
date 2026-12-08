@@ -65,6 +65,15 @@ export async function checkTeachingSupportPermission(targetPath: string): Promis
     console.error('Permission check error:', err);
   }
 
+  // 순회지도 결과보고서는 기본 권한이 관리자 및 3학년 담임교사에게만 부여됨
+  if (targetPath === '/teaching-support/patrol-report') {
+    if (profile.role === 'admin') return true;
+    const isHomeroom = Boolean(profile.assigned_class?.trim());
+    const grade = profile.assigned_grade;
+    const isLower = isHomeroom && (grade === 1 || grade === 2);
+    return isHomeroom && !isLower;
+  }
+
   // 기본값: 모든 교직원 및 관리자 접근 허용
   return true;
 }

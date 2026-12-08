@@ -145,7 +145,7 @@ export function getDefaultRoutesForUser(profile: any, subAdminList: string[] = [
   ];
 
   if (isGrade3) {
-    routes.push('/students', '/labor-education');
+    routes.push('/students', '/labor-education', '/teaching-support/patrol-report');
   }
 
   if (isHomeroom) {
