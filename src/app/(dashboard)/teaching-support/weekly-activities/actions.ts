@@ -1,7 +1,6 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
-import DOMPurify from 'isomorphic-dompurify';
 import { createAdminClient } from '@/lib/supabase/server';
 import { getCurrentUserProfile } from '@/lib/data';
 import { checkTeachingSupportPermission } from '@/lib/permissions';
@@ -37,18 +36,74 @@ async function requireStaffAccess() {
   };
 }
 
+const ALLOWED_WEEKLY_TAGS = new Set([
+  'p', 'br', 'strong', 'b', 'em', 'i', 'u', 's', 'span',
+  'h1', 'h2', 'h3', 'h4', 'ul', 'ol', 'li', 'blockquote',
+  'table', 'thead', 'tbody', 'tr', 'th', 'td', 'colgroup', 'col',
+  'img',
+]);
+
+const ALLOWED_WEEKLY_ATTRS = new Set([
+  'style', 'class', 'colspan', 'rowspan', 'src', 'alt', 'width', 'height',
+]);
+
+/**
+ * Vercel Serverless 환경에서 jsdom(isomorphic-dompurify) 번들 오류(500)를 방지하기 위한
+ * 순수 서버측 HTML Allowlist Sanitizer
+ */
 function sanitizeWeeklyHtml(rawHtml: string): string {
-  const clean = DOMPurify.sanitize(rawHtml || '', {
-    ALLOWED_TAGS: [
-      'p', 'br', 'strong', 'b', 'em', 'i', 'u', 's', 'span',
-      'h1', 'h2', 'h3', 'h4', 'ul', 'ol', 'li', 'blockquote',
-      'table', 'thead', 'tbody', 'tr', 'th', 'td', 'colgroup', 'col',
-      'img',
-    ],
-    ALLOWED_ATTR: ['style', 'class', 'colspan', 'rowspan', 'src', 'alt', 'width', 'height'],
-    FORBID_TAGS: ['script', 'iframe', 'object', 'embed'],
+  if (!rawHtml) return '';
+
+  // 1. 위험 태그(내용 포함) 우선 제거
+  let html = rawHtml
+    .replace(/<\s*(script|iframe|object|embed|style|noscript)[^>]*>[\s\S]*?<\s*\/\s*\1\s*>/gi, '')
+    .replace(/<\s*(script|iframe|object|embed|style|noscript)[^>]*\/?\s*>/gi, '');
+
+  // 2. 허용된 태그 및 속성만 유지
+  html = html.replace(/<\s*(\/?)\s*([a-zA-Z0-9]+)([^>]*)>/g, (_full, slash: string, tagRaw: string, attrsRaw: string) => {
+    const tag = tagRaw.toLowerCase();
+    if (!ALLOWED_WEEKLY_TAGS.has(tag)) {
+      return '';
+    }
+    if (slash) {
+      return `</${tag}>`;
+    }
+
+    const selfClosing = /\/\s*$/.test(attrsRaw) || tag === 'br' || tag === 'img' || tag === 'col';
+    const cleanAttrs: string[] = [];
+    const attrRegex = /([a-zA-Z0-9_-]+)\s*(?:=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+    let match: RegExpExecArray | null;
+
+    while ((match = attrRegex.exec(attrsRaw)) !== null) {
+      const attrName = match[1].toLowerCase();
+      if (attrName.startsWith('on') || !ALLOWED_WEEKLY_ATTRS.has(attrName)) {
+        continue;
+      }
+      const attrVal = match[2] ?? match[3] ?? match[4] ?? '';
+      const normalizedVal = attrVal.replace(/[\u0000-\u001F\u007F\s]+/g, '').toLowerCase();
+      if (
+        attrName === 'src' &&
+        (normalizedVal.startsWith('javascript:') ||
+          normalizedVal.startsWith('vbscript:') ||
+          normalizedVal.startsWith('data:text/html'))
+      ) {
+        continue;
+      }
+      if (
+        attrName === 'style' &&
+        (normalizedVal.includes('expression(') || normalizedVal.includes('javascript:'))
+      ) {
+        continue;
+      }
+      const escapedVal = attrVal.replace(/"/g, '&quot;');
+      cleanAttrs.push(`${attrName}="${escapedVal}"`);
+    }
+
+    const attrStr = cleanAttrs.length > 0 ? ` ${cleanAttrs.join(' ')}` : '';
+    return selfClosing && tag !== 'br' ? `<${tag}${attrStr} />` : `<${tag}${attrStr}>`;
   });
-  return clean.trim();
+
+  return html.trim();
 }
 
 export async function isWeeklyHtmlEmpty(html: string): Promise<boolean> {
