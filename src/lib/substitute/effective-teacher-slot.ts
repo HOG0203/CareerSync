@@ -49,6 +49,7 @@ export function getEffectiveTeacherSlot(
     hasRegularClass = false;
   }
 
+  let examInfo: ReturnType<typeof getExamSlotInfo> = null;
   if (calendarConfig) {
     const teacherEvents = getEventsForSlot(dateStr, period, undefined, teacher.teacherName, calendarConfig);
     if (teacherEvents.length > 0) {
@@ -61,16 +62,7 @@ export function getEffectiveTeacherSlot(
       };
     }
 
-    const examInfo = getExamSlotInfo(dateStr, period, regularSlot?.classCode, calendarConfig);
-    if (examInfo?.isExamRunning) {
-      return {
-        hasClass: true,
-        subjectName: examInfo.exam.name || '지필평가',
-        classCode: regularSlot?.classCode,
-        deptName: regularSlot?.deptName,
-        isExamRunning: true,
-      };
-    }
+    examInfo = getExamSlotInfo(dateStr, period, regularSlot?.classCode, calendarConfig);
     if (examInfo?.isDismissed) {
       hasRegularClass = false;
     }
@@ -181,7 +173,18 @@ export function getEffectiveTeacherSlot(
     };
   }
 
-  // 3) 일반 정규 수업
+  // 3) 지필평가 진행 중 (보강/교체 배정이 없는 경우)
+  if (examInfo?.isExamRunning) {
+    return {
+      hasClass: true,
+      subjectName: examInfo.exam.name || '지필평가',
+      classCode: regularSlot?.classCode,
+      deptName: regularSlot?.deptName,
+      isExamRunning: true,
+    };
+  }
+
+  // 4) 일반 정규 수업
   return {
     hasClass: hasRegularClass,
     subjectName: regularSlot?.subjectName,

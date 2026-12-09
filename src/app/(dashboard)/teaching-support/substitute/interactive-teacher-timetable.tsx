@@ -584,8 +584,8 @@ export function InteractiveTeacherTimetable({
                     ? getInstructorAssignmentForSlot(selectedTeacherName, targetDayKey, targetPeriod, slot?.classCode, calendarConfig, dayDate)
                     : { isInstructorSlot: false };
 
-                  // 지필평가/시험 기간인 경우 우선 렌더링
-                  if (examInfo?.isExamRunning) {
+                  // 지필평가/시험 기간인 경우 렌더링 (단, 보강·교체 배정 등 변동 내역이 있는 슬롯은 변동 내역 우선 표시)
+                  if (examInfo?.isExamRunning && !effectiveInfo) {
                     return (
                       <td key={d.key} className="p-1 border-r last:border-r-0 border-slate-200 h-14">
                         <div className="w-full h-full min-h-[48px] max-h-[48px] p-1 rounded-xl border border-rose-200 bg-rose-50/80 flex flex-col items-center justify-center text-center shadow-2xs">

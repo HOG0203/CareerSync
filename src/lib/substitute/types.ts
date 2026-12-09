@@ -68,6 +68,7 @@ export interface SubstituteApplication {
 export interface ConflictCheckResult {
   hasConflict: boolean;
   message: string;
+  warningMessage?: string;
   conflictType?: 'TEACHER_BUSY' | 'CLASS_BUSY' | 'ALREADY_MODIFIED' | 'SELF_CONFLICT';
   details?: {
     date: string;
@@ -88,4 +89,6 @@ export interface AvailableTeacher {
   isSameSubject?: boolean; // 동일 교과군/과목 교사 여부 (최우선 추천)
   isSameDept: boolean;     // 동일 학과 교사 여부 (차순위 추천)
   totalSubstitutesDone: number; // 이번 학기 누적 보강 횟수
+  isExamPeriod?: boolean;  // 지필평가 기간 해당 여부 (시험감독 확인 경고용)
+  examName?: string;       // 해당 지필평가명
 }

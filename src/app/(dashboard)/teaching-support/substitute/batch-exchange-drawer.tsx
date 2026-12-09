@@ -336,12 +336,13 @@ export function BatchExchangeDrawer({
       availableCoverCount: number;
       weeklyClassCount: number;
       score: number;
+      hasExamWarning: boolean;
     }[] = [];
 
     timetableData.teachers.forEach(t => {
       if (t.teacherName === currentTeacherName) return;
 
-      // 1. 신청 교시 중 공강(보강 가능) 교시 수 카운트 (학교 행사·학사일정·결보강 100% 반영)
+      // 1. 신청 교시 중 공강(보강 가능) 교시 수 카운트 (지필평가 기간은 보강 허용하되 시험감독 확인 경고)
       const availableCoverCount = items.filter(it => {
         return isTeacherFreeOnDateAndPeriod(
           t.teacherName,
@@ -350,13 +351,22 @@ export function BatchExchangeDrawer({
           timetableData,
           effectiveExistingApplications,
           undefined,
-          calendarConfig
+          calendarConfig,
+          { allowExamPeriod: true }
         );
       }).length;
 
       // 🌟 [핵심] 신청된 모든 교시에 수업/행사 충돌 없이 100% 공강인 교사만 추천!
       // (단 1교시라도 수업불가/충돌이 있으면 추천 보강 교사 목록에서 완전히 배제)
       if (availableCoverCount < items.length) return;
+
+      const hasExamWarning = items.some(it => {
+        const spDay = getSpecialDaySchedule(it.sourceDate, calendarConfig);
+        const effDay = spDay ? spDay.targetDayOfWeek : (getDayOfWeekFromDate(it.sourceDate) || it.sourceDay);
+        const effPeriod = spDay?.periodOverrides?.[it.sourcePeriod] ?? it.sourcePeriod;
+        const sl = t.slots[`${effDay}_${effPeriod}`];
+        return Boolean(getExamSlotInfo(it.sourceDate, it.sourcePeriod, sl?.classCode, calendarConfig)?.isExamRunning);
+      });
 
       // 2. 동교과(subjectGroup 일치) 및 동일 학과/계열 여부 판별
       const isSameSubject = Boolean(
@@ -406,6 +416,7 @@ export function BatchExchangeDrawer({
         availableCoverCount,
         weeklyClassCount: weeklySlots,
         score,
+        hasExamWarning,
       });
     });
 
@@ -432,12 +443,30 @@ export function BatchExchangeDrawer({
         it.sourceDate,
         it.sourcePeriod,
         timetableData,
-        existingApplications,
+        effectiveExistingApplications,
         undefined,
-        calendarConfig
+        calendarConfig,
+        { allowExamPeriod: true }
       );
     }).length;
   }, [items, substituteTeacherSummary, globalSubstituteTeacher, timetableData, effectiveExistingApplications, calendarConfig]);
+
+  // 현재 선택된 보강 교사의 지필평가(시험감독 확인 필요) 경고 여부
+  const selectedSubExamWarnings = React.useMemo(() => {
+    if (!substituteTeacherSummary || !globalSubstituteTeacher) return [];
+    const warnings: { date: string; period: number; examName: string }[] = [];
+    items.forEach(it => {
+      const spDay = getSpecialDaySchedule(it.sourceDate, calendarConfig);
+      const effDay = spDay ? spDay.targetDayOfWeek : (getDayOfWeekFromDate(it.sourceDate) || it.sourceDay);
+      const effPeriod = spDay?.periodOverrides?.[it.sourcePeriod] ?? it.sourcePeriod;
+      const sl = substituteTeacherSummary.slots[`${effDay}_${effPeriod}`];
+      const ex = getExamSlotInfo(it.sourceDate, it.sourcePeriod, sl?.classCode, calendarConfig);
+      if (ex?.isExamRunning) {
+        warnings.push({ date: it.sourceDate, period: it.sourcePeriod, examName: ex.exam.name });
+      }
+    });
+    return warnings;
+  }, [items, substituteTeacherSummary, globalSubstituteTeacher, calendarConfig]);
 
   const handleSelectSubstituteTeacher = (name: string) => {
     setGlobalSubstituteTeacher(name);
@@ -626,9 +655,18 @@ export function BatchExchangeDrawer({
             timetableData,
             effectiveExistingApplications,
             undefined,
-            calendarConfig
+            calendarConfig,
+            { allowExamPeriod: true }
           );
         }).length;
+
+        const hasExamWarning = availableCoverCount > 0 && items.some(it => {
+          const spDay = getSpecialDaySchedule(it.sourceDate, calendarConfig);
+          const effDay = spDay ? spDay.targetDayOfWeek : (getDayOfWeekFromDate(it.sourceDate) || it.sourceDay);
+          const effPeriod = spDay?.periodOverrides?.[it.sourcePeriod] ?? it.sourcePeriod;
+          const sl = t.slots[`${effDay}_${effPeriod}`];
+          return Boolean(getExamSlotInfo(it.sourceDate, it.sourcePeriod, sl?.classCode, calendarConfig)?.isExamRunning);
+        });
 
         const is100PercentFree = availableCoverCount === items.length && items.length > 0;
 
@@ -659,6 +697,7 @@ export function BatchExchangeDrawer({
           availableCoverCount,
           is100PercentFree,
           score,
+          hasExamWarning,
         };
       });
 
@@ -1512,6 +1551,11 @@ export function BatchExchangeDrawer({
                         ) : (
                           <span className="ml-1.5 text-[9.5px] text-rose-500 font-medium">(수업/행사중)</span>
                         )}
+                        {t.hasExamWarning && t.availableCoverCount > 0 && (
+                          <span className="ml-1 text-[9.5px] px-1.5 py-0.2 rounded bg-amber-100 text-amber-900 font-bold border border-amber-300">
+                            ⚠️ 시험감독 확인
+                          </span>
+                        )}
                         {t.homeroomClass && <span className="ml-1 text-[10px] text-emerald-600 font-bold">({t.homeroomClass})</span>}
                       </SelectItem>
                     ))}
@@ -1566,6 +1610,14 @@ export function BatchExchangeDrawer({
                           동일학과
                         </span>
                       ) : null}
+                      {stat.hasExamWarning && (
+                        <span className={cn(
+                          "text-[8.5px] px-1.5 py-0.2 rounded font-black",
+                          globalSubstituteTeacher === stat.teacherName ? "bg-amber-400 text-amber-950" : "bg-amber-100 text-amber-900 border border-amber-300"
+                        )}>
+                          ⚠️ 시험감독 확인
+                        </span>
+                      )}
                     </button>
                   ))}
                 </div>
@@ -1603,6 +1655,20 @@ export function BatchExchangeDrawer({
                     </span>
                   </div>
                 </div>
+
+                {selectedSubExamWarnings.length > 0 && (
+                  <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 text-[11px] font-bold flex items-start gap-2">
+                    <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
+                    <div>
+                      <span>
+                        지필평가 기간 보강 주의: {selectedSubExamWarnings.map(w => `${w.date.slice(5)} ${w.period}교시(${w.examName})`).join(', ')}은(는) 시험 기간입니다.
+                      </span>
+                      <p className="text-[10px] font-medium text-amber-800 mt-0.5">
+                        시험 대상 학년의 기존 정규 수업은 진행되지 않아 보강 배정이 가능하지만, {globalSubstituteTeacher} 선생님의 시험감독 배정 여부를 반드시 확인해 주세요.
+                      </p>
+                    </div>
+                  </div>
+                )}
 
                 {/* 시간표 테이블 */}
                 <div className="overflow-x-auto rounded-xl border border-emerald-200/90 bg-white shadow-2xs">
@@ -1712,8 +1778,9 @@ export function BatchExchangeDrawer({
                               );
 
                               // 보강 대상 슬롯인데 행사/수업/결보강/시간강사로 충돌(불가)인지 확인
+                              // (지필평가 기간은 보강 가능하므로 충돌에서 제외하며, 시험 중 정규 수업도 진행되지 않으므로 무시)
                               const isTargetSlotConflict = isTargetSourceSlot && (
-                                isHoliday || isExamRunning || isSubBusyWithApp || subHasEvent || isSubInstructor || (hasClass && !isShortenedDismissed)
+                                isHoliday || isSubBusyWithApp || subHasEvent || isSubInstructor || (hasClass && !isShortenedDismissed && !isExamRunning)
                               );
 
                               return (
@@ -1723,6 +1790,8 @@ export function BatchExchangeDrawer({
                                       "w-full h-11 p-1 rounded-lg border text-left flex flex-col justify-between select-none relative",
                                       isTargetSlotConflict
                                         ? "bg-rose-600 text-white border-rose-700 font-bold ring-2 ring-rose-500/40 shadow-xs"
+                                        : isTargetSourceSlot && isExamRunning
+                                        ? "bg-emerald-600 text-white border-amber-400 font-bold ring-2 ring-amber-400 shadow-xs"
                                         : isTargetSourceSlot
                                         ? "bg-emerald-600 text-white border-emerald-600 font-bold ring-2 ring-emerald-600/40 shadow-xs"
                                         : isHoliday
@@ -1745,7 +1814,9 @@ export function BatchExchangeDrawer({
                                     )}
                                     title={
                                       isTargetSlotConflict
-                                        ? `[보강 불가(충돌)] ${isSubInstructor ? `시간강사 상시보강(${subInstructor.instructorName})` : subHasEvent ? `학교 행사(${subMainEvent.title})` : hasClass ? `정규 수업(${slot?.subjectName})` : isSubBusyWithApp ? '기존 결보강 배정' : '시험/휴업'}으로 인해 보강 불가`
+                                        ? `[보강 불가(충돌)] ${isSubInstructor ? `시간강사 상시보강(${subInstructor.instructorName})` : subHasEvent ? `학교 행사(${subMainEvent.title})` : hasClass ? `정규 수업(${slot?.subjectName})` : isSubBusyWithApp ? '기존 결보강 배정' : '휴업'}으로 인해 보강 불가`
+                                        : isTargetSourceSlot && isExamRunning
+                                        ? `[보강 투입 가능 / 시험감독 확인 ⚠️] '${examInfo?.exam.name}' 기간입니다. 기존 수업은 진행되지 않으나 시험감독 배정 여부를 확인해 주세요.`
                                         : isHoliday
                                         ? `[휴업일/공휴일] ${vacation?.name || '휴업일'}`
                                         : isShortenedDismissed
@@ -1778,6 +1849,8 @@ export function BatchExchangeDrawer({
                                       )}>
                                         {isTargetSlotConflict
                                           ? `⚠️불가(${isSubInstructor ? '강사' : subHasEvent ? '행사' : hasClass ? '수업' : '충돌'})`
+                                          : isTargetSourceSlot && isExamRunning
+                                          ? '★보강(감독확인)'
                                           : isTargetSourceSlot 
                                           ? '★보강투입' 
                                           : isHoliday

@@ -147,7 +147,8 @@ export function isTeacherFreeOnDateAndPeriod(
   timetableData: ParsedTimetableResult,
   existingApplications: SubstituteApplication[],
   currentApplicationId?: string,
-  calendarConfig: AcademicCalendarConfig = DEFAULT_ACADEMIC_CALENDAR_2026_2
+  calendarConfig: AcademicCalendarConfig = DEFAULT_ACADEMIC_CALENDAR_2026_2,
+  options?: { allowExamPeriod?: boolean }
 ): boolean {
   if (!teacherName || !dateStr || !period) return false;
 
@@ -186,9 +187,14 @@ export function isTeacherFreeOnDateAndPeriod(
   }
 
   // (b) 지필평가/시험 기간 검사: 시험 진행 중이면 감독/진행 중(공강 아님!)
+  // 단, 보강 교사 배정(allowExamPeriod: true) 시에는 시험 대상 학년 수업이 진행되지 않으므로 기존 수업을 무시하고 허용(UI에서 시험감독 경고 표시)
   const examInfo = getExamSlotInfo(dateStr, period, regularSlot?.classCode, calendarConfig);
   if (examInfo?.isExamRunning) {
-    return false; // 시험 진행/감독
+    if (options?.allowExamPeriod) {
+      hasRegularClass = false;
+    } else {
+      return false; // 시험 진행/감독 (수업 맞교환 등 불가)
+    }
   }
   if (examInfo?.isDismissed) {
     hasRegularClass = false; // 시험 후 하교로 수업 없음
@@ -411,7 +417,7 @@ export function checkSubstituteItemConflict(
       };
     }
 
-    // 3-1) 보강 교사가 해당 일시 실제로 공강인지 검사 (정규 수업, 학교 행사, 지필평가, 결보강 등 완벽 반영)
+    // 3-1) 보강 교사가 해당 일시 실제로 공강인지 검사 (정규 수업, 학교 행사, 결보강 등 반영; 지필평가 기간은 보강 허용하되 경고)
     const isSubFree = isTeacherFreeOnDateAndPeriod(
       item.substituteTeacher,
       item.sourceDate,
@@ -419,7 +425,8 @@ export function checkSubstituteItemConflict(
       timetableData,
       existingApplications,
       currentApplicationId,
-      calendarConfig
+      calendarConfig,
+      { allowExamPeriod: true }
     );
 
     if (!isSubFree) {
@@ -457,6 +464,22 @@ export function checkSubstituteItemConflict(
           };
         }
       }
+    }
+  }
+
+  if (item.type === 'substitute' && item.substituteTeacher) {
+    const subTeacher = timetableData.teachers.find(t => t.teacherName === item.substituteTeacher);
+    const specialDayForSub = getSpecialDaySchedule(item.sourceDate, calendarConfig);
+    const effectiveDayForSub = specialDayForSub ? specialDayForSub.targetDayOfWeek : sourceDay;
+    const effectivePeriodForSub = specialDayForSub?.periodOverrides?.[item.sourcePeriod] ?? item.sourcePeriod;
+    const subRegularSlot = subTeacher?.slots[`${effectiveDayForSub}_${effectivePeriodForSub}`];
+    const subExamInfo = getExamSlotInfo(item.sourceDate, item.sourcePeriod, subRegularSlot?.classCode, calendarConfig);
+    if (subExamInfo?.isExamRunning) {
+      return {
+        hasConflict: false,
+        message: '안전하게 등록 가능합니다.',
+        warningMessage: `[시험감독 확인] ${item.sourceDate}(${sourceDay}) ${item.sourcePeriod}교시는 '${subExamInfo.exam.name}' 기간입니다. ${item.substituteTeacher} 선생님의 시험감독 배정 여부를 확인해 주세요.`,
+      };
     }
   }
 
@@ -633,7 +656,7 @@ export function getAvailableTeachersForSlot(
   timetableData.teachers.forEach(teacher => {
     if (applicantTeacherName && teacher.teacherName === applicantTeacherName) return;
 
-    // 해당 날짜/교시에 실제로 수업이 없고 공강인지 실시간 정밀 판별 (학사일정·행사·휴업일 완벽 반영)
+    // 해당 날짜/교시에 실제로 수업이 없고 공강인지 실시간 정밀 판별 (지필평가 기간은 보강 가능으로 허용)
     const isFree = isTeacherFreeOnDateAndPeriod(
       teacher.teacherName,
       dateStr,
@@ -641,10 +664,17 @@ export function getAvailableTeachersForSlot(
       timetableData,
       existingApplications,
       undefined,
-      calendarConfig
+      calendarConfig,
+      { allowExamPeriod: true }
     );
 
     if (!isFree) return;
+
+    const specialDayForTeacher = getSpecialDaySchedule(dateStr, calendarConfig);
+    const effectiveDayForTeacher = specialDayForTeacher ? specialDayForTeacher.targetDayOfWeek : day;
+    const effectivePeriodForTeacher = specialDayForTeacher?.periodOverrides?.[period] ?? period;
+    const teacherRegularSlot = teacher.slots[`${effectiveDayForTeacher}_${effectivePeriodForTeacher}`];
+    const teacherExamInfo = getExamSlotInfo(dateStr, period, teacherRegularSlot?.classCode, calendarConfig);
 
     // 동일 교과 여부 판별 (최우선)
     const isSameSubject = checkIsSameSubject(referenceSubjectName, sourceTeacher, teacher);
@@ -658,7 +688,9 @@ export function getAvailableTeachersForSlot(
       deptName: teacher.remarks || '',
       isSameSubject,
       isSameDept,
-      totalSubstitutesDone: subCountMap[teacher.teacherName] || 0
+      totalSubstitutesDone: subCountMap[teacher.teacherName] || 0,
+      isExamPeriod: Boolean(teacherExamInfo?.isExamRunning),
+      examName: teacherExamInfo?.isExamRunning ? teacherExamInfo.exam.name : undefined,
     });
   });
 

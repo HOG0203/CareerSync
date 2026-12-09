@@ -803,6 +803,9 @@ export function SubstituteWizardModal({
                                   ) : t.isSameDept ? (
                                     <span className="ml-1.5 text-[10px] px-1.5 py-0.2 rounded bg-emerald-100 text-emerald-800 font-black border border-emerald-200">동일학과</span>
                                   ) : null}
+                                  {t.isExamPeriod && (
+                                    <span className="ml-1.5 text-[10px] px-1.5 py-0.2 rounded bg-amber-100 text-amber-900 font-black border border-amber-300">⚠️ 시험감독 확인</span>
+                                  )}
                                   <span className="ml-auto text-[10px] text-slate-400"> (누적 보강 {t.totalSubstitutesDone}회)</span>
                                 </SelectItem>
                               ))}
@@ -879,6 +882,11 @@ export function SubstituteWizardModal({
                         <div className="flex items-center gap-1.5 text-rose-600 text-xs font-bold bg-rose-50 p-2.5 rounded-xl border border-rose-200">
                           <AlertTriangle className="h-4 w-4 shrink-0" />
                           <span>{itemConflict.message}</span>
+                        </div>
+                      ) : itemConflict?.warningMessage ? (
+                        <div className="flex items-center gap-1.5 text-amber-900 text-xs font-bold bg-amber-50 p-2.5 rounded-xl border border-amber-300">
+                          <AlertTriangle className="h-4 w-4 text-amber-600 shrink-0" />
+                          <span>{itemConflict.warningMessage}</span>
                         </div>
                       ) : (
                         <div className="flex items-center gap-1.5 text-emerald-700 text-xs font-bold bg-emerald-50/70 p-2.5 rounded-xl border border-emerald-200">
