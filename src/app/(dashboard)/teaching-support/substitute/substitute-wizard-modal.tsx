@@ -354,6 +354,12 @@ export function SubstituteWizardModal({
         }
       }
 
+      // 4-1) 지필평가 진행 중이거나 시험 후 하교(전교 단축 하교 포함) 시간대인 경우 -> 정규 수업 제외
+      const examSlotInfo = getExamSlotInfo(sourceDate, p, regularSlot?.classCode, calendarConfig);
+      if (examSlotInfo?.isExamRunning || examSlotInfo?.isDismissed) {
+        continue;
+      }
+
       // 5) 일반 정규 수업
       if (regularSlot && regularSlot.subjectName && regularSlot.subjectName.trim() !== '' && regularSlot.subjectName !== '-' && regularSlot.subjectName !== '공강') {
         list.push({

@@ -12,6 +12,8 @@ npm run typecheck    # TypeScript 타입 검사 (tsc --noEmit)
 npm run genkit:dev   # Genkit AI 개발 서버
 ```
 
+> **Windows 로컬 실행 규칙**: 학교/사내 프록시 인증서로 인한 `SELF_SIGNED_CERT_IN_CHAIN` (`fetch failed`) 지연을 방지하기 위해 Windows 로컬에서 `npm run dev` 실행 시 반드시 `NODE_OPTIONS="--use-system-ca"`를 적용합니다 (`$env:NODE_OPTIONS="--use-system-ca"; npm run dev`).
+>
 > `next.config.ts`에서 `typescript.ignoreBuildErrors`와 `eslint.ignoreDuringBuilds`가 모두 `true`로 설정되어 있습니다. 빌드 오류는 `npm run typecheck`와 `npm run lint`로 별도 확인하세요.
 
 ## Architecture

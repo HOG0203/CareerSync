@@ -14,13 +14,24 @@ import {
 import { SemesterWeek } from './validator';
 
 /**
- * 특정 일자에 속하는 모든 지필평가/시험 기간 조회
+ * YYYY-MM-DD 날짜가 주말(토/일)인지 검사
+ */
+export function isWeekendDate(dateStr: string): boolean {
+  if (!dateStr) return false;
+  const parts = dateStr.split('-').map(Number);
+  if (parts.length !== 3 || parts.some(isNaN)) return false;
+  const day = new Date(parts[0], parts[1] - 1, parts[2]).getDay();
+  return day === 0 || day === 6;
+}
+
+/**
+ * 특정 일자에 속하는 모든 지필평가/시험 기간 조회 (주말 제외)
  */
 export function getExamPeriodsForDate(
   dateStr: string,
   config: AcademicCalendarConfig = DEFAULT_ACADEMIC_CALENDAR_2026_2
 ): ExamPeriod[] {
-  if (!dateStr || !config.examPeriods) return [];
+  if (!dateStr || !config.examPeriods || isWeekendDate(dateStr)) return [];
   return config.examPeriods.filter(e => dateStr >= e.startDate && dateStr <= e.endDate);
 }
 
@@ -43,7 +54,14 @@ export function getExamSlotInfo(
   period: number,
   classCode?: string,
   config: AcademicCalendarConfig = DEFAULT_ACADEMIC_CALENDAR_2026_2
-): { isExamPeriod: boolean; isExamRunning: boolean; isDismissed: boolean; exam: ExamPeriod } | null {
+): {
+  isExamPeriod: boolean;
+  isExamRunning: boolean;
+  isDismissed: boolean;
+  isNonExamGradeDismissed?: boolean;
+  isPartialGradeExam?: boolean;
+  exam: ExamPeriod;
+} | null {
   const exams = getExamPeriodsForDate(dateStr, config);
   if (exams.length === 0) return null;
 
@@ -58,24 +76,54 @@ export function getExamSlotInfo(
     ? exams.find(e => !e.targetGrades || e.targetGrades.length === 0 || e.targetGrades.includes(grade))
     : exams[0];
 
-  if (!matchedExam) return null;
-  const exam = matchedExam;
+  if (matchedExam) {
+    // 🌟 일자별 개별 교시 설정 조회
+    const daily = matchedExam.dailySchedules?.find(d => d.date === dateStr);
+    const effectivePeriods = daily?.examPeriods || matchedExam.examPeriods || [1, 2, 3];
+    const effectiveAfternoonType = daily?.afternoonType || matchedExam.afternoonType || 'dismiss';
 
-  // 🌟 일자별 개별 교시 설정 조회
-  const daily = exam.dailySchedules?.find(d => d.date === dateStr);
-  const effectivePeriods = daily?.examPeriods || exam.examPeriods || [1, 2, 3];
-  const effectiveAfternoonType = daily?.afternoonType || exam.afternoonType || 'dismiss';
+    const isExamRunning = effectivePeriods.includes(period);
+    const maxExamPeriod = effectivePeriods.length > 0 ? Math.max(...effectivePeriods) : 3;
+    const isDismissed = !isExamRunning && effectiveAfternoonType === 'dismiss' && period > maxExamPeriod;
+    const isPartialGradeExam = Boolean(
+      matchedExam.targetGrades &&
+      matchedExam.targetGrades.length > 0 &&
+      matchedExam.targetGrades.length < 3
+    );
 
-  const isExamRunning = effectivePeriods.includes(period);
-  const maxExamPeriod = effectivePeriods.length > 0 ? Math.max(...effectivePeriods) : 3;
-  const isDismissed = !isExamRunning && effectiveAfternoonType === 'dismiss' && period > maxExamPeriod;
+    return {
+      isExamPeriod: true,
+      isExamRunning,
+      isDismissed,
+      isNonExamGradeDismissed: false,
+      isPartialGradeExam,
+      exam: matchedExam,
+    };
+  }
 
-  return {
-    isExamPeriod: true,
-    isExamRunning,
-    isDismissed,
-    exam,
-  };
+  // 🌟 비시험 학년(예: 1·2학년만 시험일 때 3학년 수업)인 경우:
+  // 당일 시험이 '시험 후 하교(dismiss)'이고 전교 동일 시정 적용(applyDismissToAllGrades !== false)이면
+  // 시험 종료 교시 이후에는 비시험 학년도 동일하게 단축수업 후 하교 처리합니다.
+  for (const exam of exams) {
+    const daily = exam.dailySchedules?.find(d => d.date === dateStr);
+    const effectivePeriods = daily?.examPeriods || exam.examPeriods || [1, 2, 3];
+    const effectiveAfternoonType = daily?.afternoonType || exam.afternoonType || 'dismiss';
+    const applyAll = daily?.applyDismissToAllGrades ?? exam.applyDismissToAllGrades ?? true;
+    const maxExamPeriod = effectivePeriods.length > 0 ? Math.max(...effectivePeriods) : 3;
+
+    if (effectiveAfternoonType === 'dismiss' && applyAll && period > maxExamPeriod) {
+      return {
+        isExamPeriod: true,
+        isExamRunning: false,
+        isDismissed: true,
+        isNonExamGradeDismissed: true,
+        isPartialGradeExam: true,
+        exam,
+      };
+    }
+  }
+
+  return null;
 }
 
 /**
@@ -569,12 +617,15 @@ export async function exportScheduleToExcel(config: AcademicCalendarConfig, file
 
   // 2. 지필평가
   config.examPeriods?.forEach(e => {
+    const afternoonNote = e.afternoonType === 'dismiss'
+      ? (e.applyDismissToAllGrades === false ? '시험 학년만 하교' : '전교 단축 하교')
+      : '오후 수업';
     rows.push({
       '구분': '지필평가',
       '일정명': e.name,
       '시작일': e.startDate,
       '종료일': e.endDate,
-      '상세/비고': `${e.targetGrades?.join(',') || '전'}학년, 시험교시: ${e.examPeriods?.join(',') || '1~3'}, 오후: ${e.afternoonType === 'dismiss' ? '하교' : '수업'}`,
+      '상세/비고': `${e.targetGrades?.join(',') || '전'}학년, 시험교시: ${e.examPeriods?.join(',') || '1~3'}, 오후: ${afternoonNote}`,
     });
   });
 

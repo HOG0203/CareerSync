@@ -132,24 +132,28 @@ export function TravelExpenseSheet({ data, className }: TravelExpenseSheetProps)
               <td className="border-r border-black px-2 text-center font-normal">
                 {data.position || '교사'}
               </td>
-              <td className="p-0">
-                <div className="flex h-full items-center">
-                  <span className="w-14 border-r border-black h-full flex items-center justify-center font-normal tracking-widest shrink-0">
-                    성 명
-                  </span>
-                  <span className="flex-1 text-center font-normal px-2">
-                    {data.applicantName || ''}
-                  </span>
-                </div>
+              <td className="p-0 align-middle">
+                <table className="w-full h-10 border-collapse table-fixed">
+                  <tbody>
+                    <tr>
+                      <th className="w-14 border-r border-black font-normal bg-white tracking-widest px-1 text-center">
+                        성 명
+                      </th>
+                      <td className="px-2 text-center font-normal">
+                        {data.applicantName || ''}
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
               </td>
             </tr>
 
             {/* 2행: 출장(부임) 일정 - 일시 */}
-            <tr className="border-b border-black border-dashed h-9">
+            <tr className="border-b border-black h-9">
               <th rowSpan={2} className="border-r border-black font-normal bg-white px-1 leading-snug">
                 출 장<br />(부임)<br />일 정
               </th>
-              <th className="border-r border-black border-dashed font-normal tracking-widest px-2 text-center">
+              <th className="border-r border-black font-normal tracking-widest px-2 text-center">
                 일 시
               </th>
               <td colSpan={5} className="px-3 text-left font-normal">
@@ -159,7 +163,7 @@ export function TravelExpenseSheet({ data, className }: TravelExpenseSheetProps)
 
             {/* 3행: 출장(부임) 일정 - 출장(부임)지 */}
             <tr className="border-b border-black h-9">
-              <th className="border-r border-black border-dashed font-normal px-2 text-center text-[12.5px]">
+              <th className="border-r border-black font-normal px-2 text-center text-[12.5px]">
                 출장(부임)지
               </th>
               <td colSpan={5} className="px-3 text-left font-normal">
@@ -189,7 +193,7 @@ export function TravelExpenseSheet({ data, className }: TravelExpenseSheetProps)
                 {data.lodgingActualAmount ? `${Number(data.lodgingActualAmount).toLocaleString()}원` : ''}
               </td>
               {/* 초과지출 사유 라벨 칸 */}
-              <th className="border-r border-black border-dashed font-normal bg-white px-1 leading-tight text-[12px]">
+              <th className="border-r border-black font-normal bg-white px-1 leading-tight text-[12px]">
                 초과지출<br />사 유
               </th>
               {/* 초과지출 사유 내용 기입란 */}
@@ -225,7 +229,7 @@ export function TravelExpenseSheet({ data, className }: TravelExpenseSheetProps)
                 {data.mealActualAmount ? `${Number(data.mealActualAmount).toLocaleString()}원` : ''}
               </td>
               {/* 초과지출 사유 라벨 칸 */}
-              <th className="border-r border-black border-dashed font-normal bg-white px-1 leading-tight text-[12px]">
+              <th className="border-r border-black font-normal bg-white px-1 leading-tight text-[12px]">
                 초과지출<br />사 유
               </th>
               {/* 초과지출 사유 내용 기입란 */}

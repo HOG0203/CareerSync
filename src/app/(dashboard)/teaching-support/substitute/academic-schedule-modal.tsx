@@ -24,7 +24,8 @@ import {
   exportScheduleToExcel,
   generateSemesterWeeksFromConfig,
   findCurrentWeekNum,
-  mergeSpecialDayScheduleList
+  mergeSpecialDayScheduleList,
+  isWeekendDate
 } from '@/lib/substitute/event-helper';
 import { ParsedTimetableResult } from '@/lib/timetable/parser';
 import { getDayOfWeekFromDate } from '@/lib/substitute/validator';
@@ -196,9 +197,10 @@ export function AcademicScheduleModal({
   const [modalExamMode, setModalExamMode] = React.useState<'single' | 'range'>('single');
   const [modalExamEnd, setModalExamEnd] = React.useState<string>('');
   const [modalExamName, setModalExamName] = React.useState<string>('');
-  const [modalExamScope, setModalExamScope] = React.useState<'all' | '1' | '2' | '3'>('all');
+  const [modalExamGrades, setModalExamGrades] = React.useState<number[]>([1, 2, 3]);
   const [modalExamPeriods, setModalExamPeriods] = React.useState<number[]>([1, 2, 3]);
   const [modalExamDismiss, setModalExamDismiss] = React.useState<'dismiss' | 'regular_class'>('dismiss');
+  const [modalExamApplyDismissToAll, setModalExamApplyDismissToAll] = React.useState<boolean>(true);
 
   // 5. 학교 행사
   const [modalEventTitle, setModalEventTitle] = React.useState<string>('');
@@ -438,8 +440,9 @@ export function AcademicScheduleModal({
       const matchedVacations = vacations.filter(v => dateStr >= v.startDate && dateStr <= v.endDate);
       // 대체/단축
       const matchedSpecials = specialDaySchedules.filter(s => s.date === dateStr);
-      // 시험
-      const matchedExams = examPeriods.filter(e => dateStr >= e.startDate && dateStr <= e.endDate);
+      // 시험 (주말 제외)
+      const isWeekend = dayOfWeek === 0 || dayOfWeek === 6;
+      const matchedExams = isWeekend ? [] : examPeriods.filter(e => dateStr >= e.startDate && dateStr <= e.endDate);
       // 일일/주차별 시간강사
       const matchedInstructors = teacherInstructorAssignments.filter(
         a => a.assignmentMode === 'daily' && (
@@ -852,9 +855,10 @@ export function AcademicScheduleModal({
     setModalExamName('');
     setModalExamMode('single');
     setModalExamEnd(cDay.dateStr);
-    setModalExamScope('all');
+    setModalExamGrades([1, 2, 3]);
     setModalExamPeriods([1, 2, 3]);
     setModalExamDismiss('dismiss');
+    setModalExamApplyDismissToAll(true);
     setModalEventTitle('');
     setModalEventScope('all');
     setModalEventGrade(1);
@@ -972,10 +976,12 @@ export function AcademicScheduleModal({
     const isRange = exItem.startDate !== exItem.endDate;
     setModalExamMode(isRange ? 'range' : 'single');
     setModalExamEnd(exItem.endDate || exItem.startDate);
-    const scopeVal = exItem.targetGrades.length === 3 ? 'all' : (exItem.targetGrades[0] ? String(exItem.targetGrades[0]) as any : 'all');
-    setModalExamScope(scopeVal);
+    setModalExamGrades(
+      exItem.targetGrades && exItem.targetGrades.length > 0 ? [...exItem.targetGrades] : [1, 2, 3]
+    );
     setModalExamPeriods(exItem.examPeriods || [1, 2, 3]);
     setModalExamDismiss(exItem.afternoonType || 'dismiss');
+    setModalExamApplyDismissToAll(exItem.applyDismissToAllGrades !== false);
     setDayScheduleModal(prev => prev ? { ...prev, activeCategory: 'exam' } : {
       dateStr: targetDate,
       dayNumber,
@@ -1032,6 +1038,15 @@ export function AcademicScheduleModal({
       prev.includes(period) 
         ? (prev.length > 1 ? prev.filter(p => p !== period).sort((a, b) => a - b) : prev)
         : [...prev, period].sort((a, b) => a - b)
+    );
+  };
+
+  // 지필평가 대상 학년 토글
+  const handleToggleModalExamGrade = (grade: number) => {
+    setModalExamGrades(prev =>
+      prev.includes(grade)
+        ? (prev.length > 1 ? prev.filter(g => g !== grade).sort((a, b) => a - b) : prev)
+        : [...prev, grade].sort((a, b) => a - b)
     );
   };
 
@@ -1255,7 +1270,7 @@ export function AcademicScheduleModal({
         alert('고사명을 입력해 주세요. (예: 1학기 1차 지필평가, 기말고사 등)');
         return;
       }
-      const targetGrades = modalExamScope === 'all' ? [1, 2, 3] : [parseInt(modalExamScope, 10)];
+      const targetGrades = modalExamGrades.length > 0 ? [...modalExamGrades].sort((a, b) => a - b) : [1, 2, 3];
       const periods = modalExamPeriods.length > 0 ? modalExamPeriods : [1, 2, 3];
       const targetId = (editingScheduleId?.category === 'exam') ? editingScheduleId.id : `exam-${Date.now()}`;
       
@@ -1272,6 +1287,25 @@ export function AcademicScheduleModal({
         }
       }
 
+      // 주말만 포함된 경우 등록 차단
+      const [sy, sm, sd] = startDate.split('-').map(Number);
+      const [ey, em, ed] = endDate.split('-').map(Number);
+      const sCursor = new Date(sy, sm - 1, sd);
+      const eLimit = new Date(ey, em - 1, ed);
+      let hasWeekday = false;
+      while (sCursor <= eLimit) {
+        const dow = sCursor.getDay();
+        if (dow !== 0 && dow !== 6) {
+          hasWeekday = true;
+          break;
+        }
+        sCursor.setDate(sCursor.getDate() + 1);
+      }
+      if (!hasWeekday) {
+        alert('주말(토·일)에는 시험기간을 등록할 수 없습니다. 평일을 포함해 주세요.');
+        return;
+      }
+
       const newExam: ExamPeriod = {
         id: targetId,
         name,
@@ -1280,6 +1314,7 @@ export function AcademicScheduleModal({
         targetGrades,
         examPeriods: periods,
         afternoonType: modalExamDismiss,
+        applyDismissToAllGrades: modalExamDismiss === 'dismiss' ? modalExamApplyDismissToAll : undefined,
       };
       setExamPeriods(p => [...p.filter(e => e.id !== targetId), newExam].sort((a, b) => a.startDate.localeCompare(b.startDate)));
     } else if (activeCategory === 'event') {
@@ -3505,7 +3540,7 @@ export function AcademicScheduleModal({
                 {/* 3. 모바일용 당일 등록 일정 접이식 아코디언 */}
                 {(() => {
                   const curVac = vacations.filter(v => v.startDate <= dayScheduleModal.dateStr && v.endDate >= dayScheduleModal.dateStr);
-                  const curEx = examPeriods.filter(e => e.startDate <= dayScheduleModal.dateStr && e.endDate >= dayScheduleModal.dateStr);
+                  const curEx = isWeekendDate(dayScheduleModal.dateStr) ? [] : examPeriods.filter(e => e.startDate <= dayScheduleModal.dateStr && e.endDate >= dayScheduleModal.dateStr);
                   const curSp = specialDaySchedules.filter(s => s.date === dayScheduleModal.dateStr);
                   const curEv = events.filter(e => e.date === dayScheduleModal.dateStr);
                   const totalCount = curVac.length + curEx.length + curSp.length + curEv.length;
@@ -3725,7 +3760,7 @@ export function AcademicScheduleModal({
                   {/* 기등록 일정 목록 */}
                   {(() => {
                     const curVac = vacations.filter(v => v.startDate <= dayScheduleModal.dateStr && v.endDate >= dayScheduleModal.dateStr);
-                    const curEx = examPeriods.filter(e => e.startDate <= dayScheduleModal.dateStr && e.endDate >= dayScheduleModal.dateStr);
+                    const curEx = isWeekendDate(dayScheduleModal.dateStr) ? [] : examPeriods.filter(e => e.startDate <= dayScheduleModal.dateStr && e.endDate >= dayScheduleModal.dateStr);
                     const curSp = specialDaySchedules.filter(s => s.date === dayScheduleModal.dateStr);
                     const curEv = events.filter(e => e.date === dayScheduleModal.dateStr);
                     const totalCount = curVac.length + curEx.length + curSp.length + curEv.length;
@@ -4585,20 +4620,28 @@ export function AcademicScheduleModal({
                             </div>
                           </div>
 
-                          {/* 계산된 일수 피드백 */}
+                          {/* 계산된 일수 피드백 (주말 제외 평일 수 계산) */}
                           {(() => {
-                            const start = new Date(dayScheduleModal.dateStr);
-                            const end = new Date(modalExamEnd || dayScheduleModal.dateStr);
-                            const diffTime = end.getTime() - start.getTime();
-                            const diffDays = Math.max(1, Math.round(diffTime / (1000 * 60 * 60 * 24)) + 1);
+                            const [sy, sm, sd] = dayScheduleModal.dateStr.split('-').map(Number);
+                            const endStr = modalExamEnd || dayScheduleModal.dateStr;
+                            const [ey, em, ed] = endStr.split('-').map(Number);
+                            const start = new Date(sy, sm - 1, sd);
+                            const end = new Date(ey, em - 1, ed);
+                            let weekdayCount = 0;
+                            const cursor = new Date(start);
+                            while (cursor <= end) {
+                              const dow = cursor.getDay();
+                              if (dow !== 0 && dow !== 6) weekdayCount++;
+                              cursor.setDate(cursor.getDate() + 1);
+                            }
 
                             return (
                               <div className="flex items-center justify-between text-xs font-bold text-rose-900 bg-white px-3 py-1.5 rounded-lg border border-rose-200">
                                 <span>
-                                  ⏳ 고사 기간: <strong>{dayScheduleModal.dateStr} ~ {modalExamEnd || dayScheduleModal.dateStr}</strong>
+                                  ⏳ 고사 기간: <strong>{dayScheduleModal.dateStr} ~ {endStr}</strong>
                                 </span>
                                 <span className="px-2 py-0.5 rounded bg-rose-600 text-white font-black text-[11px]">
-                                  총 {diffDays}일간
+                                  평일 {weekdayCount}일간 (주말 제외)
                                 </span>
                               </div>
                             );
@@ -4616,33 +4659,63 @@ export function AcademicScheduleModal({
                         />
                       </div>
 
+                      {/* 원클릭 시정 프리셋 */}
+                      <div className="space-y-1.5">
+                        <label className="text-xs font-bold text-slate-700 block">빠른 시정 프리셋</label>
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setModalExamPeriods([1, 2, 3]);
+                              setModalExamDismiss('dismiss');
+                              setModalExamApplyDismissToAll(true);
+                            }}
+                            className="text-[11px] px-2.5 py-1.5 rounded-lg bg-rose-50/70 border border-rose-200 text-rose-900 font-bold cursor-pointer hover:bg-rose-100/80 text-left transition-colors"
+                          >
+                            ⚡ 1~3교시 시험 · 전교 하교
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setModalExamPeriods([1, 2, 3, 4]);
+                              setModalExamDismiss('dismiss');
+                              setModalExamApplyDismissToAll(true);
+                            }}
+                            className="text-[11px] px-2.5 py-1.5 rounded-lg bg-rose-50/70 border border-rose-200 text-rose-900 font-bold cursor-pointer hover:bg-rose-100/80 text-left transition-colors"
+                          >
+                            ⚡ 1~4교시 시험 · 전교 하교
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setModalExamPeriods([1, 2]);
+                              setModalExamDismiss('dismiss');
+                              setModalExamApplyDismissToAll(true);
+                            }}
+                            className="text-[11px] px-2.5 py-1.5 rounded-lg bg-rose-50/70 border border-rose-200 text-rose-900 font-bold cursor-pointer hover:bg-rose-100/80 text-left transition-colors"
+                          >
+                            ⚡ 1~2교시 시험 · 전교 하교
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setModalExamPeriods([1, 2, 3]);
+                              setModalExamDismiss('regular_class');
+                            }}
+                            className="text-[11px] px-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-200 text-slate-800 font-bold cursor-pointer hover:bg-slate-100 text-left transition-colors"
+                          >
+                            📚 1~3교시 시험 · 오후 정상수업
+                          </button>
+                        </div>
+                      </div>
+
                       {/* 시험 교시 선택 */}
                       <div className="space-y-1.5">
                         <div className="flex items-center justify-between">
                           <label className="text-xs font-bold text-slate-700">시험 교시 선택</label>
-                          <div className="flex items-center gap-1">
-                            <button
-                              type="button"
-                              onClick={() => setModalExamPeriods([1, 2, 3])}
-                              className="text-[11px] px-2 py-0.5 rounded-md bg-white border border-rose-200 text-rose-800 font-bold cursor-pointer hover:bg-rose-50"
-                            >
-                              1~3교시
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setModalExamPeriods([1, 2, 3, 4])}
-                              className="text-[11px] px-2 py-0.5 rounded-md bg-white border border-rose-200 text-rose-800 font-bold cursor-pointer hover:bg-rose-50"
-                            >
-                              1~4교시
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setModalExamPeriods([1, 2])}
-                              className="text-[11px] px-2 py-0.5 rounded-md bg-white border border-rose-200 text-rose-800 font-bold cursor-pointer hover:bg-rose-50"
-                            >
-                              1~2교시
-                            </button>
-                          </div>
+                          <span className="text-[11px] text-rose-700 font-bold">
+                            {modalExamPeriods.length > 0 ? `${modalExamPeriods.join(', ')}교시` : '미선택'}
+                          </span>
                         </div>
                         <div className="grid grid-cols-5 gap-2">
                           {[1, 2, 3, 4, 5].map(p => {
@@ -4666,34 +4739,106 @@ export function AcademicScheduleModal({
                         </div>
                       </div>
 
-                      <div className="grid grid-cols-2 gap-3">
-                        <div>
-                          <label className="text-xs font-bold text-slate-700 block mb-1">대상 학년</label>
-                          <Select value={modalExamScope} onValueChange={(v: any) => setModalExamScope(v)}>
-                            <SelectTrigger className="h-10 text-xs bg-white border-slate-200 rounded-xl focus:ring-rose-400">
-                              <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent container={modalContainerRef.current}>
-                              <SelectItem value="all">전학년 (1~3학년)</SelectItem>
-                              <SelectItem value="1">1학년만</SelectItem>
-                              <SelectItem value="2">2학년만</SelectItem>
-                              <SelectItem value="3">3학년만</SelectItem>
-                            </SelectContent>
-                          </Select>
+                      {/* 시험 대상 학년 (다중 토글) */}
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between">
+                          <label className="text-xs font-bold text-slate-700">시험 대상 학년 (복수 선택 가능)</label>
+                          <button
+                            type="button"
+                            onClick={() => setModalExamGrades([1, 2, 3])}
+                            className={cn(
+                              "text-[11px] px-2 py-0.5 rounded-md border font-bold cursor-pointer transition-colors",
+                              modalExamGrades.length === 3
+                                ? "bg-rose-600 text-white border-rose-600"
+                                : "bg-white border-rose-200 text-rose-800 hover:bg-rose-50"
+                            )}
+                          >
+                            전학년
+                          </button>
                         </div>
-                        <div>
-                          <label className="text-xs font-bold text-slate-700 block mb-1">오후 운영 형태</label>
-                          <Select value={modalExamDismiss} onValueChange={(v: any) => setModalExamDismiss(v)}>
-                            <SelectTrigger className="h-10 text-xs bg-white border-slate-200 rounded-xl focus:ring-rose-400">
-                              <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent container={modalContainerRef.current}>
-                              <SelectItem value="dismiss">시험 후 하교 (수업 없음)</SelectItem>
-                              <SelectItem value="regular_class">오후 정규 수업 진행</SelectItem>
-                            </SelectContent>
-                          </Select>
+                        <div className="grid grid-cols-3 gap-2">
+                          {[1, 2, 3].map(g => {
+                            const active = modalExamGrades.includes(g);
+                            return (
+                              <button
+                                key={g}
+                                type="button"
+                                onClick={() => handleToggleModalExamGrade(g)}
+                                className={cn(
+                                  "py-2 rounded-xl text-xs font-bold border transition-all cursor-pointer text-center",
+                                  active
+                                    ? "bg-rose-600 text-white border-rose-600 shadow-xs font-black"
+                                    : "bg-white border-slate-200 text-slate-700 hover:bg-rose-50 hover:border-rose-300"
+                                )}
+                              >
+                                {g}학년
+                              </button>
+                            );
+                          })}
                         </div>
                       </div>
+
+                      {/* 오후 운영 형태 */}
+                      <div>
+                        <label className="text-xs font-bold text-slate-700 block mb-1">오후 시정 / 하교 운영</label>
+                        <Select
+                          value={
+                            modalExamDismiss === 'regular_class'
+                              ? 'regular_class'
+                              : modalExamApplyDismissToAll
+                                ? 'dismiss_all'
+                                : 'dismiss_exam_only'
+                          }
+                          onValueChange={(v: string) => {
+                            if (v === 'regular_class') {
+                              setModalExamDismiss('regular_class');
+                            } else if (v === 'dismiss_all') {
+                              setModalExamDismiss('dismiss');
+                              setModalExamApplyDismissToAll(true);
+                            } else {
+                              setModalExamDismiss('dismiss');
+                              setModalExamApplyDismissToAll(false);
+                            }
+                          }}
+                        >
+                          <SelectTrigger className="h-10 text-xs bg-white border-slate-200 rounded-xl focus:ring-rose-400">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent container={modalContainerRef.current}>
+                            <SelectItem value="dismiss_all">전교 단축 하교 (비시험 학년도 시험 종료 후 하교)</SelectItem>
+                            <SelectItem value="dismiss_exam_only">시험 학년만 하교 (비시험 학년은 오후 정상수업)</SelectItem>
+                            <SelectItem value="regular_class">전교 오후 정상수업 진행</SelectItem>
+                          </SelectContent>
+                        </Select>
+                      </div>
+
+                      {/* 실시간 학년별 적용 미리보기 */}
+                      {(() => {
+                        const sortedPeriods = [...modalExamPeriods].sort((a, b) => a - b);
+                        const maxP = sortedPeriods.length > 0 ? Math.max(...sortedPeriods) : 3;
+                        const examRangeText = sortedPeriods.length > 0 ? `${sortedPeriods.join(',')}교시` : '1~3교시';
+                        const nonExamGrades = [1, 2, 3].filter(g => !modalExamGrades.includes(g));
+                        const afterText = modalExamDismiss === 'dismiss'
+                          ? `${maxP + 1}교시~ 시험 후 하교`
+                          : `${maxP + 1}교시~ 오후 정상수업`;
+                        const nonExamAfterText = modalExamDismiss === 'dismiss' && modalExamApplyDismissToAll
+                          ? `${maxP + 1}교시~ 단축수업 후 하교`
+                          : `${maxP + 1}교시~ 오후 정상수업`;
+
+                        return (
+                          <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200/90 text-[11px] space-y-1">
+                            <div className="font-extrabold text-slate-700">📋 적용 미리보기</div>
+                            <div className="text-rose-800 font-bold">
+                              • 시험 학년 ({modalExamGrades.join('·')}학년): {examRangeText} 지필평가 → {afterText}
+                            </div>
+                            {nonExamGrades.length > 0 && (
+                              <div className="text-slate-700 font-bold">
+                                • 비시험 학년 ({nonExamGrades.join('·')}학년): {examRangeText} 정상수업 → {nonExamAfterText}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })()}
                     </div>
                   )}
 

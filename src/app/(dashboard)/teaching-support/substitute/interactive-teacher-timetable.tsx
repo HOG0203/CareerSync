@@ -586,6 +586,7 @@ export function InteractiveTeacherTimetable({
 
                   // 지필평가/시험 기간인 경우 렌더링 (단, 보강·교체 배정 등 변동 내역이 있는 슬롯은 변동 내역 우선 표시)
                   if (examInfo?.isExamRunning && !effectiveInfo) {
+                    const isPartialFreeSlot = !slot?.classCode && examInfo.isPartialGradeExam && examInfo.exam.targetGrades?.length > 0;
                     return (
                       <td key={d.key} className="p-1 border-r last:border-r-0 border-slate-200 h-14">
                         <div className="w-full h-full min-h-[48px] max-h-[48px] p-1 rounded-xl border border-rose-200 bg-rose-50/80 flex flex-col items-center justify-center text-center shadow-2xs">
@@ -593,7 +594,9 @@ export function InteractiveTeacherTimetable({
                             📝 {examInfo.exam.name}
                           </span>
                           <span className="text-[8.5px] font-black text-rose-600 bg-white/90 px-1.5 py-0.2 rounded-full border border-rose-200 mt-0.5 shadow-2xs">
-                            시험 진행 ({period}교시)
+                            {isPartialFreeSlot
+                              ? `${examInfo.exam.targetGrades.join('·')}학년 시험 (${period}교시)`
+                              : `시험 진행 (${period}교시)`}
                           </span>
                         </div>
                       </td>
@@ -604,8 +607,10 @@ export function InteractiveTeacherTimetable({
                     return (
                       <td key={d.key} className="p-1 border-r last:border-r-0 border-slate-200 h-14">
                         <div className="w-full h-full min-h-[48px] max-h-[48px] rounded-xl border border-dashed border-slate-200 flex flex-col items-center justify-center text-[10px] text-slate-400 font-bold bg-slate-50/40">
-                          <span>🏠 시험 후 하교</span>
-                          <span className="text-[8.5px] text-slate-400 font-medium">(수업 없음)</span>
+                          <span>{examInfo.isNonExamGradeDismissed ? '🏠 단축수업 후 하교' : '🏠 시험 후 하교'}</span>
+                          <span className="text-[8.5px] text-slate-400 font-medium">
+                            {examInfo.isNonExamGradeDismissed ? '(단축 시정 적용)' : '(수업 없음)'}
+                          </span>
                         </div>
                       </td>
                     );

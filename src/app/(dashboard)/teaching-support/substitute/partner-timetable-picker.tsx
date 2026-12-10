@@ -176,8 +176,10 @@ export function PartnerTimetablePicker({
     if (examInfo?.isDismissed) {
       return {
         type: 'DISABLED',
-        label: '🏠 시험 후 하교',
-        reason: '시험 후 하교 (수업 없음)',
+        label: examInfo.isNonExamGradeDismissed ? '🏠 단축수업 후 하교' : '🏠 시험 후 하교',
+        reason: examInfo.isNonExamGradeDismissed
+          ? '전교 단축 시정 적용 (하교 후 수업 없음)'
+          : '시험 후 하교 (수업 없음)',
       };
     }
 

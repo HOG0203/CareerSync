@@ -298,6 +298,86 @@ export async function setActiveWeek(weekId: string) {
   revalidatePath(PAGE_PATH);
 }
 
+export async function deleteWeeklyWeek(weekId: string): Promise<{ nextWeekId: string | null }> {
+  const { isAdmin } = await requireStaffAccess();
+  if (!isAdmin) throw new Error('관리자만 주차를 삭제할 수 있습니다.');
+
+  const supabase = createAdminClient();
+
+  const { data: targetWeek, error: weekErr } = await supabase
+    .from('weekly_activity_weeks')
+    .select('id, is_active')
+    .eq('id', weekId)
+    .single();
+
+  if (weekErr || !targetWeek) {
+    throw new Error('삭제할 주차를 찾을 수 없습니다.');
+  }
+
+  // 1. 해당 주차의 모든 부서 작성 내역 조회
+  const { data: entries } = await supabase
+    .from('weekly_activity_entries')
+    .select('id')
+    .eq('week_id', weekId);
+
+  const entryIds = (entries || []).map((e) => e.id);
+
+  // 2. 연결된 첨부파일 조회 및 Storage 파일 일괄 삭제
+  if (entryIds.length > 0) {
+    const { data: attachments } = await supabase
+      .from('weekly_activity_attachments')
+      .select('id, storage_path')
+      .in('entry_id', entryIds);
+
+    const storagePaths = (attachments || [])
+      .map((a) => a.storage_path)
+      .filter((p): p is string => Boolean(p));
+
+    if (storagePaths.length > 0) {
+      await supabase.storage.from(STORAGE_BUCKET).remove(storagePaths);
+    }
+
+    await supabase
+      .from('weekly_activity_attachments')
+      .delete()
+      .in('entry_id', entryIds);
+
+    await supabase
+      .from('weekly_activity_entries')
+      .delete()
+      .eq('week_id', weekId);
+  }
+
+  // 3. 주차 레코드 삭제
+  const { error: delErr } = await supabase
+    .from('weekly_activity_weeks')
+    .delete()
+    .eq('id', weekId);
+
+  if (delErr) throw new Error(`주차 삭제 실패: ${delErr.message}`);
+
+  // 4. 삭제된 주차가 현재 주(is_active)였다면 가장 최근 주차를 자동으로 현재 주로 승격
+  let nextWeekId: string | null = null;
+  const { data: latestRemaining } = await supabase
+    .from('weekly_activity_weeks')
+    .select('id')
+    .order('start_date', { ascending: false })
+    .limit(1);
+
+  if (latestRemaining && latestRemaining.length > 0) {
+    nextWeekId = latestRemaining[0].id;
+    if (targetWeek.is_active) {
+      await supabase
+        .from('weekly_activity_weeks')
+        .update({ is_active: true, updated_at: new Date().toISOString() })
+        .eq('id', nextWeekId);
+    }
+  }
+
+  revalidatePath(PAGE_PATH);
+  return { nextWeekId };
+}
+
 export async function toggleWeekClosed(weekId: string, isClosed: boolean) {
   const { isAdmin } = await requireStaffAccess();
   if (!isAdmin) throw new Error('관리자만 마감 상태를 변경할 수 있습니다.');
@@ -683,6 +763,74 @@ export async function upsertDepartment(input: {
       .from('weekly_activity_departments')
       .insert({ name, sort_order: input.sort_order, is_active: input.is_active });
     if (error) throw new Error(`부서 추가 실패: ${error.message}`);
+  }
+
+  revalidatePath(PAGE_PATH);
+}
+
+export async function deleteDepartment(departmentId: string) {
+  const { isAdmin } = await requireStaffAccess();
+  if (!isAdmin) throw new Error('관리자만 부서를 삭제할 수 있습니다.');
+
+  const supabase = createAdminClient();
+
+  const { data: entries } = await supabase
+    .from('weekly_activity_entries')
+    .select('id')
+    .eq('department_id', departmentId);
+
+  const entryIds = (entries || []).map((e) => e.id);
+  if (entryIds.length > 0) {
+    const { data: attachments } = await supabase
+      .from('weekly_activity_attachments')
+      .select('storage_path')
+      .in('entry_id', entryIds);
+
+    const storagePaths = (attachments || [])
+      .map((a) => a.storage_path)
+      .filter((p): p is string => Boolean(p));
+
+    if (storagePaths.length > 0) {
+      await supabase.storage.from(STORAGE_BUCKET).remove(storagePaths);
+    }
+
+    await supabase
+      .from('weekly_activity_attachments')
+      .delete()
+      .in('entry_id', entryIds);
+
+    await supabase
+      .from('weekly_activity_entries')
+      .delete()
+      .eq('department_id', departmentId);
+  }
+
+  const { error } = await supabase
+    .from('weekly_activity_departments')
+    .delete()
+    .eq('id', departmentId);
+
+  if (error) throw new Error(`부서 삭제 실패: ${error.message}`);
+  revalidatePath(PAGE_PATH);
+}
+
+export async function reorderDepartments(orderedIds: string[]) {
+  const { isAdmin } = await requireStaffAccess();
+  if (!isAdmin) throw new Error('관리자만 부서 순서를 변경할 수 있습니다.');
+  if (!Array.isArray(orderedIds) || orderedIds.length === 0) return;
+
+  const supabase = createAdminClient();
+  const updates = orderedIds.map((id, idx) =>
+    supabase
+      .from('weekly_activity_departments')
+      .update({ sort_order: (idx + 1) * 10 })
+      .eq('id', id)
+  );
+
+  const results = await Promise.all(updates);
+  const failed = results.find((r) => r.error);
+  if (failed?.error) {
+    throw new Error(`부서 순서 저장 실패: ${failed.error.message}`);
   }
 
   revalidatePath(PAGE_PATH);

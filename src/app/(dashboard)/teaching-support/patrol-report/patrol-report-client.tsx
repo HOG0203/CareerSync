@@ -177,6 +177,7 @@ export function PatrolReportClient({
 
   const [reportDate, setReportDate] = React.useState(todayIso);
   const [activeTab, setActiveTab] = React.useState<'edit' | 'preview'>('edit');
+  const [editSection, setEditSection] = React.useState<'basic' | 'check' | 'interview'>('basic');
   const [savedAlert, setSavedAlert] = React.useState(false);
   const [addressScriptError, setAddressScriptError] = React.useState('');
   const [companySearchLoading, setCompanySearchLoading] = React.useState(false);
@@ -584,35 +585,33 @@ export function PatrolReportClient({
   const noCount = Object.values(checklist).filter((v) => v === 'no').length;
 
   return (
-    <div className="flex flex-col gap-4 w-full pb-20 sm:pb-16 print:p-0 print:m-0 print:pb-0 print:block">
-      {/* 상단 헤더 바 (인쇄 시 숨김) */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white/95 backdrop-blur-sm border border-slate-200/80 rounded-2xl p-4 shadow-sm print:hidden">
-        <div className="flex items-center gap-3">
-          <div className="h-10 w-10 rounded-xl bg-emerald-50 border border-emerald-200/70 flex items-center justify-center text-emerald-700 shrink-0">
-            <FileText className="h-5 w-5" />
-          </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-base sm:text-lg font-bold text-slate-900 tracking-tight">
-                순회지도 결과보고서
-              </h1>
-              <Badge variant="secondary" className="text-[10px] font-bold bg-emerald-50 text-emerald-700 border-emerald-200">
-                서식 9 · A4 2매
-              </Badge>
+    <div className="flex flex-col gap-4 sm:gap-5 w-full pt-1 pb-20 sm:pb-16 print:p-0 print:m-0 print:pt-0 print:pb-0 print:block">
+      {/* 상단 타이틀 헤더 (다른 교수학습지원 페이지와 동일한 카드 밖 독립 헤더, 인쇄 시 숨김) */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between shrink-0 px-1 gap-2.5 print:hidden">
+        <div className="flex flex-col gap-1 min-w-0">
+          <div className="flex items-center gap-2 flex-wrap">
+            <div className="h-8 w-8 sm:h-10 sm:w-10 rounded-xl bg-blue-50 flex items-center justify-center border border-blue-100 shrink-0">
+              <FileText className="h-4 w-4 sm:h-5 sm:w-5 text-blue-600" />
             </div>
-            <p className="text-xs text-slate-500 mt-0.5">
-              현장실습생 선택 시 기관·주소·학생 정보가 자동 입력되며, 실시간 A4 공문서 출력이 가능합니다.
-            </p>
+            <h2 className="text-xl sm:text-2xl md:text-3xl font-black tracking-tight text-slate-900 leading-tight">
+              순회지도 결과보고서
+            </h2>
+            <span className="text-[10px] sm:text-[11px] bg-blue-600 text-white px-2 sm:px-2.5 py-0.5 rounded-full font-black whitespace-nowrap">
+              서식 9 · A4 2매
+            </span>
           </div>
+          <p className="text-slate-500 text-[11px] sm:text-xs font-medium">
+            현장실습생 선택 시 기관·주소·학생 정보가 자동 입력되며, 실시간 A4 공문서 출력이 가능합니다.
+          </p>
         </div>
 
-        <div className="flex items-center gap-2 flex-wrap">
+        <div className="flex items-center gap-2 self-start sm:self-auto shrink-0 flex-wrap">
           <Button
             type="button"
             variant="outline"
             size="sm"
             onClick={handleReset}
-            className="h-9 rounded-xl text-xs font-semibold gap-1.5"
+            className="h-8 sm:h-9 px-3 rounded-xl border-slate-200/80 text-xs font-bold gap-1.5 text-slate-700 hover:bg-slate-50 shadow-2xs"
           >
             <RotateCcw className="h-3.5 w-3.5" />
             초기화
@@ -622,7 +621,7 @@ export function PatrolReportClient({
             variant="outline"
             size="sm"
             onClick={handleSaveDraft}
-            className="h-9 rounded-xl text-xs font-semibold gap-1.5"
+            className="h-8 sm:h-9 px-3 rounded-xl border-slate-200/80 text-xs font-bold gap-1.5 text-slate-700 hover:bg-slate-50 shadow-2xs"
           >
             {savedAlert ? (
               <>
@@ -640,7 +639,7 @@ export function PatrolReportClient({
             type="button"
             size="sm"
             onClick={() => window.print()}
-            className="h-9 rounded-xl text-xs font-bold gap-1.5 bg-slate-900 hover:bg-slate-800 text-white shadow-sm"
+            className="h-8 sm:h-9 px-3.5 rounded-xl text-xs font-bold gap-1.5 bg-slate-900 hover:bg-slate-800 text-white shadow-2xs"
           >
             <Printer className="h-3.5 w-3.5" />
             A4 인쇄 / PDF 저장
@@ -677,25 +676,77 @@ export function PatrolReportClient({
         {/* ============================================================== */}
         <div
           className={cn(
-            'lg:col-span-5 space-y-4 print:hidden',
+            'lg:col-span-5 space-y-3 print:hidden',
             activeTab === 'edit' ? 'block' : 'hidden lg:block'
           )}
         >
+          {/* 좌측 입력 3-탭 네비게이션 */}
+          <div className="grid grid-cols-3 gap-1.5 bg-slate-100/90 p-1 rounded-2xl border border-slate-200/80">
+            {[
+              {
+                key: 'basic' as const,
+                label: '① 기본정보',
+                badge: companyName.trim() ? '입력됨' : undefined,
+              },
+              {
+                key: 'check' as const,
+                label: '② 점검·실태',
+                badge: `${yesCount + noCount}/20`,
+              },
+              {
+                key: 'interview' as const,
+                label: '③ 면담·제출',
+                badge: `${satisfaction}점`,
+              },
+            ].map((tab) => {
+              const isCurrent = editSection === tab.key;
+              return (
+                <button
+                  key={tab.key}
+                  type="button"
+                  onClick={() => setEditSection(tab.key)}
+                  className={cn(
+                    'py-2 px-2 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-1.5 cursor-pointer',
+                    isCurrent
+                      ? 'bg-white text-slate-900 shadow-xs border border-slate-200/70'
+                      : 'text-slate-500 hover:text-slate-800'
+                  )}
+                >
+                  <span>{tab.label}</span>
+                  {tab.badge && (
+                    <span
+                      className={cn(
+                        'text-[9.5px] px-1.5 py-0.2 rounded-full font-extrabold',
+                        isCurrent
+                          ? 'bg-blue-50 text-blue-700'
+                          : 'bg-slate-200/70 text-slate-600'
+                      )}
+                    >
+                      {tab.badge}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          {editSection === 'basic' && (
+            <div className="space-y-3">
           {/* 1. 현장실습 DB 빠른 불러오기 (기업 검색 시 해당 실습생 전체 적용) */}
-          <Card className="p-4 rounded-2xl border-slate-200/80 shadow-sm space-y-3 bg-gradient-to-br from-emerald-50/40 to-white">
+          <Card className="p-3.5 rounded-2xl border-slate-200/80 shadow-2xs space-y-2.5 bg-gradient-to-br from-emerald-50/40 to-white">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <Sparkles className="h-4 w-4 text-emerald-600" />
-                <h2 className="text-sm font-bold text-slate-800">현장실습 DB 자동 불러오기</h2>
+                <h2 className="text-xs sm:text-sm font-bold text-slate-800">현장실습 DB 자동 불러오기</h2>
               </div>
               <Badge variant="outline" className="text-[10px] bg-white">
                 진행중 {trainees.length}명 · {companyGroups.length}개 업체
               </Badge>
             </div>
 
-            <div className="space-y-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <Input
-                placeholder="업체명 또는 학생명 검색 (기업 선택 시 진행중 학생 전체 적용)..."
+                placeholder="업체명·학생명 검색..."
                 value={searchKeyword}
                 onChange={(e) => handleSearchChange(e.target.value)}
                 onKeyDown={(e) => {
@@ -706,8 +757,30 @@ export function PatrolReportClient({
                 }}
                 className="h-8.5 text-xs bg-white rounded-xl"
               />
+              <Select value={selectedCompanyKey} onValueChange={handleSelectCompanyGroup}>
+                <SelectTrigger className="h-8.5 text-xs bg-white rounded-xl">
+                  <SelectValue placeholder="업체 선택 시 학생 전체 입력" />
+                </SelectTrigger>
+                <SelectContent className="max-h-72">
+                  {filteredCompanyGroups.length === 0 ? (
+                    <div className="p-3 text-xs text-slate-400 text-center">
+                      현재 현장실습 진행중인 업체가 없습니다.
+                    </div>
+                  ) : (
+                    filteredCompanyGroups.map((g) => (
+                      <SelectItem key={g.companyName} value={g.companyName} className="text-xs">
+                        <span className="font-semibold">{g.companyName}</span>
+                        <span className="text-slate-500 ml-1.5">
+                          ({g.students.length}명 · {g.students.map((s) => s.studentName).join(', ')})
+                        </span>
+                      </SelectItem>
+                    ))
+                  )}
+                </SelectContent>
+              </Select>
+            </div>
               {searchKeyword.trim() && filteredCompanyGroups.length > 0 && (
-                <div className="max-h-48 overflow-y-auto space-y-1.5 rounded-xl border border-emerald-200/70 bg-white p-1.5">
+                <div className="max-h-40 overflow-y-auto space-y-1.5 rounded-xl border border-emerald-200/70 bg-white p-1.5">
                   {filteredCompanyGroups.slice(0, 8).map((g) => (
                     <div
                       key={g.companyName}
@@ -746,39 +819,17 @@ export function PatrolReportClient({
                   ))}
                 </div>
               )}
-              <Select value={selectedCompanyKey} onValueChange={handleSelectCompanyGroup}>
-                <SelectTrigger className="h-9 text-xs bg-white rounded-xl">
-                  <SelectValue placeholder="현장실습 기업을 선택하면 진행중 학생 전체가 자동 입력됩니다" />
-                </SelectTrigger>
-                <SelectContent className="max-h-72">
-                  {filteredCompanyGroups.length === 0 ? (
-                    <div className="p-3 text-xs text-slate-400 text-center">
-                      현재 현장실습 진행중인 업체가 없습니다.
-                    </div>
-                  ) : (
-                    filteredCompanyGroups.map((g) => (
-                      <SelectItem key={g.companyName} value={g.companyName} className="text-xs">
-                        <span className="font-semibold">{g.companyName}</span>
-                        <span className="text-slate-500 ml-1.5">
-                          ({g.students.length}명 · {g.students.map((s) => s.studentName).join(', ')})
-                        </span>
-                      </SelectItem>
-                    ))
-                  )}
-                </SelectContent>
-              </Select>
-            </div>
           </Card>
 
           {/* 2. 기본 정보 (기관, 지도일시, 주소, 연락처, 실습생) */}
-          <Card className="p-4 rounded-2xl border-slate-200/80 shadow-sm space-y-3">
+          <Card className="p-3.5 rounded-2xl border-slate-200/80 shadow-2xs space-y-2.5">
             <div className="flex items-center gap-2">
               <Building2 className="h-4 w-4 text-blue-600" />
-              <h2 className="text-sm font-bold text-slate-800">기관 및 지도 기본정보</h2>
+              <h2 className="text-xs sm:text-sm font-bold text-slate-800">기관 및 지도 기본정보</h2>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              <div className="space-y-1 sm:col-span-2">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <div className="space-y-1 sm:col-span-3">
                 <Label className="text-[11px] font-semibold text-slate-600">현장실습 기관</Label>
                 <div className="flex gap-1.5">
                   <Input
@@ -791,7 +842,7 @@ export function PatrolReportClient({
                       }
                     }}
                     placeholder="예: 한국수자원공사 인재개발원"
-                    className="h-9 text-xs rounded-xl flex-1"
+                    className="h-8.5 text-xs rounded-xl flex-1"
                   />
                   <Button
                     type="button"
@@ -799,7 +850,7 @@ export function PatrolReportClient({
                     size="sm"
                     onClick={handleSearchCompanyPlace}
                     disabled={companySearchLoading}
-                    className="h-9 px-3 rounded-xl text-xs font-semibold gap-1.5 shrink-0"
+                    className="h-8.5 px-3 rounded-xl text-xs font-semibold gap-1.5 shrink-0"
                   >
                     {companySearchLoading ? (
                       <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -887,7 +938,7 @@ export function PatrolReportClient({
                   type="date"
                   value={guidanceDate}
                   onChange={(e) => setGuidanceDate(e.target.value)}
-                  className="h-9 text-xs rounded-xl"
+                  className="h-8.5 text-xs rounded-xl"
                 />
               </div>
 
@@ -899,26 +950,36 @@ export function PatrolReportClient({
                     type="time"
                     value={guidanceTime}
                     onChange={(e) => setGuidanceTime(e.target.value)}
-                    className="h-9 text-xs pl-8 rounded-xl"
+                    className="h-8.5 text-xs pl-8 rounded-xl"
                   />
                 </div>
               </div>
 
-              <div className="space-y-1 sm:col-span-2">
+              <div className="space-y-1">
+                <Label className="text-[11px] font-semibold text-slate-600">연락처</Label>
+                <Input
+                  value={companyPhone}
+                  onChange={(e) => setCompanyPhone(e.target.value)}
+                  placeholder="042-870-7000"
+                  className="h-8.5 text-xs rounded-xl"
+                />
+              </div>
+
+              <div className="space-y-1 sm:col-span-3">
                 <Label className="text-[11px] font-semibold text-slate-600">주소</Label>
                 <div className="flex gap-1.5">
                   <Input
                     value={companyAddress}
                     onChange={(e) => setCompanyAddress(e.target.value)}
                     placeholder="예: 대전광역시 유성구 유성대로 1689번길 125"
-                    className="h-9 text-xs rounded-xl flex-1"
+                    className="h-8.5 text-xs rounded-xl flex-1"
                   />
                   <Button
                     type="button"
                     variant="outline"
                     size="sm"
                     onClick={() => handleOpenAddressSearch(companyName.trim())}
-                    className="h-9 px-3 rounded-xl text-xs font-semibold gap-1.5 shrink-0"
+                    className="h-8.5 px-3 rounded-xl text-xs font-semibold gap-1.5 shrink-0"
                   >
                     <Search className="h-3.5 w-3.5" />
                     주소 검색
@@ -929,17 +990,7 @@ export function PatrolReportClient({
                 )}
               </div>
 
-              <div className="space-y-1 sm:col-span-2">
-                <Label className="text-[11px] font-semibold text-slate-600">연락처</Label>
-                <Input
-                  value={companyPhone}
-                  onChange={(e) => setCompanyPhone(e.target.value)}
-                  placeholder="예: 042-870-7000"
-                  className="h-9 text-xs rounded-xl"
-                />
-              </div>
-
-              <div className="space-y-1 sm:col-span-2">
+              <div className="space-y-1 sm:col-span-3">
                 <div className="flex items-center justify-between">
                   <Label className="text-[11px] font-semibold text-slate-600">현장실습생</Label>
                   {companyName.trim() && (
@@ -956,14 +1007,18 @@ export function PatrolReportClient({
                   value={traineeText}
                   onChange={(e) => setTraineeText(e.target.value)}
                   placeholder="예: 스마트전기과 3학년 1반 13번 유은혁"
-                  className="h-9 text-xs rounded-xl"
+                  className="h-8.5 text-xs rounded-xl"
                 />
               </div>
             </div>
           </Card>
+            </div>
+          )}
 
+          {editSection === 'check' && (
+            <div className="space-y-3">
           {/* 3. 점검 체크리스트 (20항목) */}
-          <Card className="p-4 rounded-2xl border-slate-200/80 shadow-sm space-y-3">
+          <Card className="p-3.5 rounded-2xl border-slate-200/80 shadow-2xs space-y-2.5">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <ClipboardCheck className="h-4 w-4 text-emerald-600" />
@@ -1190,9 +1245,13 @@ export function PatrolReportClient({
               </div>
             )}
           </Card>
+            </div>
+          )}
 
+          {editSection === 'interview' && (
+            <div className="space-y-3">
           {/* 5. 학생 및 기업체 면담 내용 & 만족도 */}
-          <Card className="p-4 rounded-2xl border-slate-200/80 shadow-sm space-y-3">
+          <Card className="p-3.5 rounded-2xl border-slate-200/80 shadow-2xs space-y-2.5">
             <div className="flex items-center gap-2">
               <MessageSquare className="h-4 w-4 text-violet-600" />
               <h2 className="text-sm font-bold text-slate-800">면담 내용 및 만족도</h2>
@@ -1241,7 +1300,7 @@ export function PatrolReportClient({
                 </div>
               </div>
               <Textarea
-                rows={4}
+                rows={2}
                 value={studentInterview}
                 onChange={(e) => setStudentInterview(e.target.value)}
                 className="text-xs rounded-xl resize-y"
@@ -1265,7 +1324,7 @@ export function PatrolReportClient({
                 </div>
               </div>
               <Textarea
-                rows={3}
+                rows={2}
                 value={overallOpinion}
                 onChange={(e) => setOverallOpinion(e.target.value)}
                 className="text-xs rounded-xl resize-y"
@@ -1304,7 +1363,7 @@ export function PatrolReportClient({
           </Card>
 
           {/* 6. 보고자 / 동행자 / 보고일자 */}
-          <Card className="p-4 rounded-2xl border-slate-200/80 shadow-sm space-y-3">
+          <Card className="p-3.5 rounded-2xl border-slate-200/80 shadow-2xs space-y-2.5">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <UserCheck className="h-4 w-4 text-slate-700" />
@@ -1388,6 +1447,39 @@ export function PatrolReportClient({
               />
             </div>
           </Card>
+            </div>
+          )}
+
+          {/* 하단 스텝 이동 바 */}
+          <div className="flex items-center justify-between pt-0.5">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={editSection === 'basic'}
+              onClick={() =>
+                setEditSection(editSection === 'interview' ? 'check' : 'basic')
+              }
+              className="h-8 px-3 rounded-xl text-xs font-bold"
+            >
+              ← 이전 단계
+            </Button>
+            <span className="text-[11px] text-slate-400 font-medium">
+              {editSection === 'basic' ? '1 / 3' : editSection === 'check' ? '2 / 3' : '3 / 3'}
+            </span>
+            <Button
+              type="button"
+              variant={editSection === 'interview' ? 'outline' : 'default'}
+              size="sm"
+              disabled={editSection === 'interview'}
+              onClick={() =>
+                setEditSection(editSection === 'basic' ? 'check' : 'interview')
+              }
+              className="h-8 px-3 rounded-xl text-xs font-bold"
+            >
+              다음 단계 →
+            </Button>
+          </div>
         </div>
 
         {/* ============================================================== */}
@@ -1395,7 +1487,7 @@ export function PatrolReportClient({
         {/* ============================================================== */}
         <div
           className={cn(
-            'lg:col-span-7 flex flex-col items-center justify-start print:w-full print:block print:p-0',
+            'lg:col-span-7 lg:sticky lg:top-4 flex flex-col items-center justify-start print:static print:w-full print:block print:p-0',
             activeTab === 'preview' ? 'block' : 'hidden lg:block'
           )}
         >

@@ -39,6 +39,7 @@ export interface ExamDailySchedule {
   dayNumber?: number; // 1 (1일차)
   examPeriods: number[]; // [1, 2, 3] (해당 일자의 시험 진행 교시)
   afternoonType: 'dismiss' | 'regular_class'; // 'dismiss'(시험 후 하교), 'regular_class'(오후 정상수업)
+  applyDismissToAllGrades?: boolean; // 🌟 시험 후 하교 시 비시험 학년도 동일 교시 후 단축 하교 적용 여부 (기본값: true)
 }
 
 export interface ExamPeriod {
@@ -46,9 +47,10 @@ export interface ExamPeriod {
   name: string; // 고사명 (예: "1학기 1차 지필평가", "2학기 2차 지필평가 (기말고사)", "전국연합학력평가")
   startDate: string; // YYYY-MM-DD (예: "2026-10-12")
   endDate: string; // YYYY-MM-DD (예: "2026-10-15")
-  targetGrades: number[]; // [1, 2, 3] (전학년) 또는 [1], [2], [3]
+  targetGrades: number[]; // [1, 2, 3] (전학년) 또는 [1], [2], [3], [1, 2] 등
   examPeriods: number[]; // 기본 교시 (예: [1, 2, 3])
   afternoonType: 'dismiss' | 'regular_class'; // 기본 오후 운영 형태
+  applyDismissToAllGrades?: boolean; // 🌟 시험 후 하교 시 비시험 학년도 동일 교시 후 단축 하교 적용 여부 (기본값: true)
   dailySchedules?: ExamDailySchedule[]; // 🌟 일자별 맞춤 교시 및 오후 일정 설정
   description?: string;
 }
