@@ -69,6 +69,7 @@ const ROUTE_MAP: Record<string, { group: string; label: string }> = {
   '/teaching-support/substitute/admin': { group: '교수학습지원', label: '결보강 승인/관리' },
   '/teaching-support/travel-expense': { group: '교수학습지원', label: '여비정산신청' },
   '/teaching-support/patrol-report': { group: '교수학습지원', label: '순회지도 결과보고서' },
+  '/teaching-support/exam-proctor': { group: '교수학습지원', label: '시험감독' },
   '/admission/middle-school-employment': { group: '입학지원', label: '중학교별취업현황' },
 };
 
