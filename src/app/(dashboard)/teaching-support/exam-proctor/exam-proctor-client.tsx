@@ -82,6 +82,7 @@ import {
   getTargetRooms,
   isSlotActiveExamRoom,
   isSlotDeptSplit,
+  normalizeClassKey,
   sortDepartments,
   toggleSlotDeptSplit,
 } from '@/lib/exam-proctor/scheduler';
@@ -1483,13 +1484,20 @@ export function ExamProctorClient({
     const placed = new Set<string>();
     currentMapFloors.forEach((f) =>
       (f.slots || []).forEach((s) => {
-        if (s.kind === 'exam_room' && s.classCode) placed.add(s.classCode);
+        if (s.kind === 'exam_room' && s.classCode) {
+          placed.add(normalizeClassKey(s.classCode));
+        }
       })
     );
     const gradeSet = new Set(activePlan.config.targetGrades);
-    return timetableData.classes.filter(
-      (c) => gradeSet.has(c.grade) && !placed.has(c.classCode)
-    );
+    const seen = new Set<string>();
+    return timetableData.classes.filter((c) => {
+      if (!gradeSet.has(c.grade)) return false;
+      const key = normalizeClassKey(c.classCode);
+      if (!key || placed.has(key) || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
   }, [activePlan, currentMapFloors, timetableData.classes]);
 
   return (

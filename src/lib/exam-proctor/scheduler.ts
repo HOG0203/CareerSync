@@ -43,6 +43,17 @@ const SHORT_DEPT_MAP: Record<string, string> = {
   도: '도제',
 };
 
+export function normalizeClassKey(classCode?: string): string {
+  if (!classCode) return '';
+  const clean = classCode.trim();
+  if (!clean) return '';
+  const parsed = parseClassCode(clean);
+  if (parsed.grade > 0 && parsed.classNum > 0 && parsed.deptKey) {
+    return `${parsed.deptKey}_${parsed.grade}_${parsed.classNum}`;
+  }
+  return clean;
+}
+
 export function isSlotActiveExamRoom(slot: BuildingFloorSlot): boolean {
   if (slot.kind === 'exam_room') {
     return slot.useAsExamRoom !== false;
@@ -866,7 +877,11 @@ export function getTeacherSlotConflictReasons(params: {
     reasons.push('출제 대기');
   }
 
-  if (config.avoidHomeroom && classCode && teacherObj?.homeroomClass === classCode) {
+  if (
+    config.avoidHomeroom &&
+    classCode &&
+    normalizeClassKey(teacherObj?.homeroomClass) === normalizeClassKey(classCode)
+  ) {
     reasons.push(`담임반(${classCode})`);
   }
 
@@ -1384,7 +1399,7 @@ export function generateAutoProctorSchedule(params: {
   const homeroomMap = new Map<string, string>();
   pool.forEach((t) => {
     const hr = teacherObjMap.get(t)?.homeroomClass;
-    if (hr) homeroomMap.set(t, hr);
+    if (hr) homeroomMap.set(t, normalizeClassKey(hr));
   });
 
   const staticBlockedSet = new Set<string>();
@@ -1538,7 +1553,11 @@ export function generateAutoProctorSchedule(params: {
       }
     }
     if (staticBlockedSet.has(`${teacherName}|${date}|${period}`)) return false;
-    if (config.avoidHomeroom && classCode && homeroomMap.get(teacherName) === classCode) {
+    if (
+      config.avoidHomeroom &&
+      classCode &&
+      homeroomMap.get(teacherName) === normalizeClassKey(classCode)
+    ) {
       return false;
     }
     if (busyAtSlot.get(`${date}_${period}`)?.has(teacherName)) return false;
@@ -1949,9 +1968,10 @@ export function generateAutoProctorSchedule(params: {
         periodCandCache.set(pk, baseCands);
       }
       const cls = sl.kind === 'hall' ? undefined : sl.classCode;
+      const clsKey = cls ? normalizeClassKey(cls) : '';
       let cands =
-        config.avoidHomeroom && cls
-          ? baseCands.filter((t) => homeroomMap.get(t) !== cls)
+        config.avoidHomeroom && clsKey
+          ? baseCands.filter((t) => homeroomMap.get(t) !== clsKey)
           : baseCands;
       if (sl.kind === 'hall') {
         if (hallPoolSet.size > 0) {
@@ -2296,8 +2316,8 @@ export function generateAutoProctorSchedule(params: {
                 if (sA.date !== sB.date || sA.period !== sB.period) continue;
                 if (subOnlySet.has(B)) continue;
                 if (config.avoidHomeroom) {
-                  if (homeroomMap.get(B) === sA.classCode) continue;
-                  if (homeroomMap.get(A) === sB.classCode) continue;
+                  if (homeroomMap.get(B) === normalizeClassKey(sA.classCode)) continue;
+                  if (homeroomMap.get(A) === normalizeClassKey(sB.classCode)) continue;
                 }
                 unassignSlotTeacher(sA);
                 unassignSlotTeacher(sB);
@@ -2425,7 +2445,12 @@ export function generateAutoProctorSchedule(params: {
                 if (hallPoolSet.size > 0 ? !hallPoolSet.has(B) : subOnlySet.has(B)) continue;
                 if (sB.kind === 'room-main' && subOnlySet.has(A)) continue;
                 if ((sameRoomCounts.get(sB.classCode)?.get(A) || 0) > 0) continue;
-                if (config.avoidHomeroom && homeroomMap.get(A) === sB.classCode) continue;
+                if (
+                  config.avoidHomeroom &&
+                  homeroomMap.get(A) === normalizeClassKey(sB.classCode)
+                ) {
+                  continue;
+                }
 
                 unassignSlotTeacher(sA);
                 unassignSlotTeacher(sB);
@@ -2495,7 +2520,10 @@ export function generateAutoProctorSchedule(params: {
             if ((sameRoomCounts.get(s1.classCode)?.get(U) || 0) > 0) continue;
             if ((sameRoomCounts.get(s2.classCode)?.get(T) || 0) > 0) continue;
             if (config.avoidHomeroom) {
-              if (homeroomMap.get(U) === s1.classCode || homeroomMap.get(T) === s2.classCode) {
+              if (
+                homeroomMap.get(U) === normalizeClassKey(s1.classCode) ||
+                homeroomMap.get(T) === normalizeClassKey(s2.classCode)
+              ) {
                 continue;
               }
             }

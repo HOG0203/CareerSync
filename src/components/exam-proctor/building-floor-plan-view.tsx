@@ -464,11 +464,11 @@ export function BuildingFloorPlanView({
 
                       const gradeStyle =
                         grade === 1
-                          ? 'bg-emerald-50/75 border-emerald-200'
+                          ? 'bg-emerald-50/85 border-emerald-300'
                           : grade === 2
-                            ? 'bg-indigo-50/70 border-indigo-200'
+                            ? 'bg-sky-50/85 border-sky-300'
                             : grade === 3
-                              ? 'bg-violet-50/70 border-violet-200'
+                              ? 'bg-orange-50/85 border-orange-300'
                               : 'bg-slate-50 border-slate-300';
 
                       const isSwapSelected = isSwapMode && swapSourceClassCode === classCode;
