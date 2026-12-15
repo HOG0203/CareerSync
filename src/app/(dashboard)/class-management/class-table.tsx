@@ -27,7 +27,7 @@ interface ClassTableProps {
 // 3학년 진학현황(대학교, 학과, 전공일치) 작성 가능 여부 판별
 const isUniversityStatusEditable = (rowData: any) =>
   rowData?.career_aspiration === '진학' ||
-  (rowData?.career_aspiration === '제외인정자' && rowData?.career_course === '기술사관');
+  (rowData?.career_aspiration === '제외인정자' && ['기술사관', '운동부'].includes(rowData?.career_course));
 
 // 학년별 진로희망 옵션 생성 함수
 const GET_CAREER_OPTIONS = (grade: number) => {
