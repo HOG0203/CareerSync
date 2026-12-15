@@ -5,7 +5,8 @@ export interface ColumnConfig {
   type?: 'text' | 'select' | 'date' | 'multi-select' | 'action'
   actionLabel?: string | ((rowData: any) => string)
   options?: { label: string; value: string }[] | ((rowData: any) => { label: string; value: string }[])
-  readOnly?: boolean
+  readOnly?: boolean | ((rowData: any) => boolean)
+  preserveX?: boolean
   variant?: (val: any) => string
 }
 

@@ -274,6 +274,36 @@ export function ClassTable({
           return 'bg-slate-50 text-slate-600 border-slate-100';
         }
       },
+      ...(currentGrade === 3 ? [
+        {
+          key: 'university_name',
+          label: '대학교',
+          width: 110,
+          readOnly: (rowData: any) => rowData?.career_aspiration !== '진학',
+        },
+        {
+          key: 'university_department',
+          label: '학과',
+          width: 110,
+          readOnly: (rowData: any) => rowData?.career_aspiration !== '진학',
+        },
+        {
+          key: 'university_major_match',
+          label: '전공일치',
+          width: 65,
+          type: 'select' as const,
+          preserveX: true,
+          options: [
+            { label: '(선택해제)', value: 'CLEARED' },
+            { label: 'O', value: 'O' },
+            { label: 'X', value: 'X' },
+          ],
+          readOnly: (rowData: any) => rowData?.career_aspiration !== '진학',
+          variant: (val: any) =>
+            val === 'O' ? 'bg-emerald-50 text-emerald-700 border-emerald-100' :
+            val === 'X' ? 'bg-rose-50 text-rose-700 border-rose-100' : ''
+        },
+      ] : []),
       { key: 'certificates', label: '취득자격증', width: 110, type: 'multi-select' },
       { 
         key: 'military_status', 
@@ -335,6 +365,7 @@ export function ClassTable({
   const groupHeaders = React.useMemo(() => [
     { label: '학생 기본 정보', colSpan: isMultiClassView ? 5 : 3, className: 'bg-slate-100 text-slate-900 text-[11px]' },
     { label: '희망 기업유형 및 진로코스', colSpan: 3, className: 'bg-blue-50 text-blue-900 text-[11px]' },
+    ...(currentGrade === 3 ? [{ label: '진학현황', colSpan: 3, className: 'bg-violet-50 text-violet-900 text-[11px]' }] : []),
     { label: '취득 자격', colSpan: 1, className: 'bg-amber-50 text-amber-900 text-[11px]' },
     { label: '취업 상세 및 의견', colSpan: 3, className: 'bg-emerald-50 text-emerald-900 text-[11px]' },
     { 

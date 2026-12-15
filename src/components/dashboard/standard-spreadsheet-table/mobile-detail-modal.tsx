@@ -12,7 +12,7 @@ import { Badge } from '@/components/ui/badge'
 import { Calendar } from '@/components/ui/calendar'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
-import { normalizeCertificates } from './utils'
+import { normalizeCertificates, isCellReadOnly } from './utils'
 import { useToast } from '@/hooks/use-toast'
 
 export const MobileDetailModal = ({ isOpen, onClose, data, columns, onSave, onAction, masterCompanies = [] }: any) => {
@@ -180,11 +180,13 @@ export const MobileDetailModal = ({ isOpen, onClose, data, columns, onSave, onAc
                 ? masterCompanies.filter((c: any) => (c.name || '').toLowerCase().includes(companySearch)).slice(0, 6)
                 : [];
 
+              const isColReadOnly = isCellReadOnly(col, formData);
+
               return (
                 <div key={col.key} className="space-y-1.5 p-3 rounded-xl bg-white border border-slate-200/90 shadow-xs">
                   <label className="text-xs font-bold text-slate-600 block">{col.label}</label>
 
-                  {col.readOnly ? (
+                  {isColReadOnly ? (
                     <div className="text-xs sm:text-sm font-semibold text-slate-700 bg-slate-50 border border-slate-100 rounded-lg px-3 py-2 min-h-10 flex items-center justify-between">
                       {col.key === 'phone_number' && val ? (
                         <a href={`tel:${val}`} className="inline-flex items-center gap-1.5 text-indigo-600 hover:underline font-bold">

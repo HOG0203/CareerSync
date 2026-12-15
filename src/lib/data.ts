@@ -132,8 +132,8 @@ export async function getFilteredStudentData(
   const isAllStudents = graduationYear === 'all' || isEnrolled;
   const gradYearInt = parseInt(graduationYear);
 
-  const STUDENT_FIELDS_WITH_ADMISSION = 'id, student_name, phone_number, graduation_year, major, class_info, student_number, certificates, career_aspiration, career_course, special_notes, personal_remarks, labor_education_status, military_status, desired_work_area, parents_opinion, shoe_size, top_size, middle_school, admission_rank_percentile, admission_type, student_employments (id, is_desiring_employment, employment_status, company_type, business_type, company, remarks)';
-  const STUDENT_FIELDS_BASE = 'id, student_name, phone_number, graduation_year, major, class_info, student_number, certificates, career_aspiration, career_course, special_notes, personal_remarks, labor_education_status, military_status, desired_work_area, parents_opinion, shoe_size, top_size, middle_school, admission_rank_percentile, admission_type, student_employments (id, is_desiring_employment, employment_status, company_type, business_type, company, remarks)';
+  const STUDENT_FIELDS_WITH_ADMISSION: string = 'id, student_name, phone_number, graduation_year, major, class_info, student_number, certificates, career_aspiration, career_course, special_notes, university_name, university_department, university_major_match, personal_remarks, labor_education_status, military_status, desired_work_area, parents_opinion, shoe_size, top_size, middle_school, admission_rank_percentile, admission_type, student_employments (id, is_desiring_employment, employment_status, company_type, business_type, company, remarks)';
+  const STUDENT_FIELDS_BASE: string = 'id, student_name, phone_number, graduation_year, major, class_info, student_number, certificates, career_aspiration, career_course, special_notes, personal_remarks, labor_education_status, military_status, desired_work_area, parents_opinion, shoe_size, top_size, middle_school, admission_rank_percentile, admission_type, student_employments (id, is_desiring_employment, employment_status, company_type, business_type, company, remarks)';
 
   let students: any[] = [];
   let useAdmissionFields = true;
@@ -719,13 +719,28 @@ export async function getAssignedStudentDetails(major: string, classInfo: string
   const supabase = createAdminClient();
 
   // 1. 해당 학반 학생 기본 정보 초고속 조회 (20~25명)
-  const { data: rawStudents, error: sErr } = await supabase
+  const ASSIGNED_FIELDS_WITH_UNIVERSITY = 'id, student_name, phone_number, graduation_year, major, class_info, student_number, certificates, career_aspiration, career_course, special_notes, university_name, university_department, university_major_match, personal_remarks, labor_education_status, military_status, desired_work_area, parents_opinion, shoe_size, top_size, student_employments (id, is_desiring_employment, employment_status, company_type, business_type, company, remarks)';
+  const ASSIGNED_FIELDS_BASE = 'id, student_name, phone_number, graduation_year, major, class_info, student_number, certificates, career_aspiration, career_course, special_notes, personal_remarks, labor_education_status, military_status, desired_work_area, parents_opinion, shoe_size, top_size, student_employments (id, is_desiring_employment, employment_status, company_type, business_type, company, remarks)';
+
+  let { data: rawStudents, error: sErr } = await supabase
     .from('students')
-    .select('id, student_name, phone_number, graduation_year, major, class_info, student_number, certificates, career_aspiration, career_course, special_notes, personal_remarks, labor_education_status, military_status, desired_work_area, parents_opinion, shoe_size, top_size, student_employments (id, is_desiring_employment, employment_status, company_type, business_type, company, remarks)')
+    .select(ASSIGNED_FIELDS_WITH_UNIVERSITY)
     .eq('major', major)
     .eq('class_info', classInfo)
     .eq('graduation_year', graduationYear)
     .order('student_number');
+
+  if (sErr?.code === '42703') {
+    const fallbackResult = await supabase
+      .from('students')
+      .select(ASSIGNED_FIELDS_BASE)
+      .eq('major', major)
+      .eq('class_info', classInfo)
+      .eq('graduation_year', graduationYear)
+      .order('student_number');
+    rawStudents = fallbackResult.data as any;
+    sErr = fallbackResult.error;
+  }
 
   if (sErr || !rawStudents || rawStudents.length === 0) return [];
   

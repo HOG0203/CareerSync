@@ -6,6 +6,7 @@ import { useToast } from '@/hooks/use-toast'
 import { ColumnConfig } from './types'
 import { MAJOR_SORT_ORDER } from '@/lib/types'
 import { parseFlexibleDate } from '@/lib/student-utils'
+import { isCellReadOnly } from './utils'
 
 function compareSpreadsheetValues(a: any, b: any, key: string, direction: 'asc' | 'desc') {
   let valA = a[key];
@@ -588,7 +589,7 @@ export function useSpreadsheet({
         const dIdx = newData.findIndex(s => s.id === rowData.id); if (dIdx === -1) continue;
         const rO = r - minR, cbR = rO % cbH;
         for (let c = minC; c <= tMaxC; c++) {
-          const config = columns[c]; if (!config || config.readOnly || config.type === 'action') continue;
+          const config = columns[c]; if (!config || isCellReadOnly(config, rowData) || config.type === 'action') continue;
           const cO = c - minC, cbC = cO % cbW; let val = cb[cbR][cbC];
           if (val === undefined) continue;
           let finalVal: any = val.trim();
@@ -623,7 +624,7 @@ export function useSpreadsheet({
       const rowData = filteredData[r]; if (!rowData) continue;
       const dIdx = newData.findIndex(s => s.id === rowData.id); if (dIdx === -1) continue;
       for (let c = minC; c <= maxC; c++) {
-        const config = columns[c]; if (config.readOnly || config.type === 'action') continue;
+        const config = columns[c]; if (isCellReadOnly(config, rowData) || config.type === 'action') continue;
         const emptyVal = config.key === 'certificates' ? [] : '';
         if (newData[dIdx][config.key] !== emptyVal) {
           hUpdates.push({ id: rowData.id, field: config.key, oldValue: newData[dIdx][config.key] });
@@ -727,7 +728,8 @@ export function useSpreadsheet({
       case 'Enter':
         if (selectionStart) {
           const config = columns[selectionStart.col];
-          if (!config || config.readOnly || config.type === 'action') return;
+          const rowData = filteredData[selectionStart.row];
+          if (!config || isCellReadOnly(config, rowData) || config.type === 'action') return;
           if (config.type === 'multi-select') { setEditingCell({ row: selectionStart.row, col: selectionStart.col }); setIsPickerOpen(true); }
           else setEditingCell({ row: selectionStart.row, col: selectionStart.col });
         }

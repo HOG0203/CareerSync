@@ -10,7 +10,7 @@ import { Badge } from '@/components/ui/badge'
 import { useIsMobile } from '@/hooks/use-mobile'
 import { StudentPopover } from '@/components/dashboard/student-popover'
 import { SpreadsheetTableProps } from './types'
-import { normalizeCertificates } from './utils'
+import { normalizeCertificates, isCellReadOnly } from './utils'
 import { TableHeader } from './table-header'
 import { SpreadsheetRow } from './spreadsheet-row'
 import { CertificatePicker } from './certificate-picker'
@@ -274,7 +274,7 @@ export function StandardSpreadsheetTable({
                         onMouseDown={handleMouseDown}
                         onMouseEnter={handleMouseEnter}
                         onStartEdit={(r: any, c: any) => {
-                          if (!columns[c] || columns[c].readOnly || columns[c].type === 'action') return;
+                          if (!columns[c] || isCellReadOnly(columns[c], filteredData[r]) || columns[c].type === 'action') return;
                           if (columns[c].type === 'multi-select') {
                             setEditingCell({ row: r, col: c });
                             setIsPickerOpen(true);

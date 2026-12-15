@@ -12,8 +12,11 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { StudentPopover } from '@/components/dashboard/student-popover'
 import { parseFlexibleDate } from '@/lib/student-utils'
+import { isCellReadOnly } from './utils'
 
 export const SpreadsheetCell = React.memo(({ id, field, value, config, rowData, rIdx, cIdx, isEditing, isSelected, isFocused, onMouseDown, onMouseEnter, onStartEdit, onEndEdit, onSave, onAction, rankingMap, isRankingsLoading, userProfile, disableNamePopover, baseYear, masterCompanies = [] }: any) => {
+  const isReadOnly = isCellReadOnly(config, rowData);
+  const isConditionalReadOnly = typeof config.readOnly === 'function' && isReadOnly;
   const [localValue, setLocalValue] = React.useState(value || '')
   const [isManualInput, setIsManualInput] = React.useState(false)
   const isManualRef = React.useRef(false)
@@ -127,7 +130,7 @@ export const SpreadsheetCell = React.memo(({ id, field, value, config, rowData, 
     }
   }, [handleCommit, id, onSave, rowData?.company_type]);
 
-  if (isEditing && !config.readOnly && config.type !== 'action') {
+  if (isEditing && !isReadOnly && config.type !== 'action') {
     if (config.type === 'select') {
       const isInOptions = resolvedOptions?.some((o: any) => o.value === localValue);
       const isOtherTrigger = localValue === '기타(직접입력)';
@@ -412,9 +415,14 @@ export const SpreadsheetCell = React.memo(({ id, field, value, config, rowData, 
     <td
       data-row={rIdx}
       data-col={cIdx}
-      className={cn("p-0 border-r border-b relative h-8 transition-none select-none cursor-cell text-center overflow-hidden", isSelected && "bg-blue-50/70", isFocused && "ring-2 ring-blue-500 ring-inset z-10")}
+      className={cn(
+        "p-0 border-r border-b relative h-8 transition-none select-none cursor-cell text-center overflow-hidden",
+        isConditionalReadOnly && "bg-slate-100/70 text-slate-400 cursor-not-allowed",
+        isSelected && "bg-blue-50/70",
+        isFocused && "ring-2 ring-blue-500 ring-inset z-10"
+      )}
       style={{ minWidth: config.width, width: config.width }}
-      onMouseDown={(e) => onMouseDown(e.shiftKey)} onMouseEnter={onMouseEnter} onDoubleClick={() => !config.readOnly && config.type !== 'action' && onStartEdit()}
+      onMouseDown={(e) => onMouseDown(e.shiftKey)} onMouseEnter={onMouseEnter} onDoubleClick={() => !isReadOnly && config.type !== 'action' && onStartEdit()}
     >
       <div className="px-2 text-[11px] w-full h-full flex items-center justify-center whitespace-nowrap">
         {config.type === 'action' ? (
@@ -445,7 +453,7 @@ export const SpreadsheetCell = React.memo(({ id, field, value, config, rowData, 
           ) : (
             <span className="font-bold text-slate-900 truncate">{value || ''}</span>
           )
-        ) : config.type === 'date' && !config.readOnly ? (
+        ) : config.type === 'date' && !isReadOnly ? (
           <div className="group relative w-full h-full flex items-center justify-center">
             <span className="whitespace-nowrap">{value === 'X' ? '' : (value || '')}</span>
             <button
@@ -462,9 +470,9 @@ export const SpreadsheetCell = React.memo(({ id, field, value, config, rowData, 
             </button>
           </div>
         ) : config.variant ? (
-          <span className={cn("px-1.5 py-0.5 rounded-sm font-medium border text-[9px] leading-none whitespace-nowrap text-center", config.variant(value))}>{value === 'X' ? '' : (value || '')}</span>
+          <span className={cn("px-1.5 py-0.5 rounded-sm font-medium border text-[9px] leading-none whitespace-nowrap text-center", config.variant(value))}>{config.preserveX ? (value || '') : (value === 'X' ? '' : (value || ''))}</span>
         ) : (
-          <span className="whitespace-nowrap">{Array.isArray(value) ? value.join(', ') : (value === 'X' ? '' : (value || ''))}</span>
+          <span className="whitespace-nowrap">{Array.isArray(value) ? value.join(', ') : (config.preserveX ? (value || '') : (value === 'X' ? '' : (value || '')))}</span>
         )}
       </div>
     </td>

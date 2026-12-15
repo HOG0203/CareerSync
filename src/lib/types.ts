@@ -32,6 +32,9 @@ export type StudentEmploymentData = {
   top_size?: string;
   personal_remarks?: string;
   career_course?: string;
+  university_name?: string;
+  university_department?: string;
+  university_major_match?: string;
   labor_education_status?: string;
   special_notes?: string;
   desired_work_area?: string;
