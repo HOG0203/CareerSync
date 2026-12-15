@@ -24,6 +24,11 @@ interface ClassTableProps {
 }
 
 
+// 3학년 진학현황(대학교, 학과, 전공일치) 작성 가능 여부 판별
+const isUniversityStatusEditable = (rowData: any) =>
+  rowData?.career_aspiration === '진학' ||
+  (rowData?.career_aspiration === '제외인정자' && rowData?.career_course === '기술사관');
+
 // 학년별 진로희망 옵션 생성 함수
 const GET_CAREER_OPTIONS = (grade: number) => {
   const options = [
@@ -279,13 +284,13 @@ export function ClassTable({
           key: 'university_name',
           label: '대학교',
           width: 110,
-          readOnly: (rowData: any) => rowData?.career_aspiration !== '진학',
+          readOnly: (rowData: any) => !isUniversityStatusEditable(rowData),
         },
         {
           key: 'university_department',
           label: '학과',
           width: 110,
-          readOnly: (rowData: any) => rowData?.career_aspiration !== '진학',
+          readOnly: (rowData: any) => !isUniversityStatusEditable(rowData),
         },
         {
           key: 'university_major_match',
@@ -298,7 +303,7 @@ export function ClassTable({
             { label: 'O', value: 'O' },
             { label: 'X', value: 'X' },
           ],
-          readOnly: (rowData: any) => rowData?.career_aspiration !== '진학',
+          readOnly: (rowData: any) => !isUniversityStatusEditable(rowData),
           variant: (val: any) =>
             val === 'O' ? 'bg-emerald-50 text-emerald-700 border-emerald-100' :
             val === 'X' ? 'bg-rose-50 text-rose-700 border-rose-100' : ''
