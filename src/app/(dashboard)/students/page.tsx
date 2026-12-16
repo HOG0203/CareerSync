@@ -3,6 +3,11 @@ import { Users } from 'lucide-react';
 import { StudentsHubClient } from './students-hub-client';
 import { redirect } from 'next/navigation';
 import { getCachedMasterCertificates, getSystemSettings } from '@/app/(dashboard)/admin/settings/actions';
+import {
+  getCourseEmploymentManagersMapAction,
+  getCurrentUserRank,
+  getStaffListForCourseManagerAction,
+} from '@/app/(dashboard)/admin/users/actions';
 import React from 'react';
 
 
@@ -25,12 +30,14 @@ async function StudentsPageContent({
   const params = searchParams;
 
   // 1. 프로필 및 세팅 사전 패칭
-  const [settings, graduationYears, masterCertificates, masterCompanies, userProfile] = await Promise.all([
+  const [settings, graduationYears, masterCertificates, masterCompanies, userProfile, courseManagersMap, userRankInfo] = await Promise.all([
     getSystemSettings(),
     getCachedGraduationYears(),
     getCachedMasterCertificates(),
     getCachedRegisteredCompanies(),
     getCurrentUserProfile(),
+    getCourseEmploymentManagersMapAction(),
+    getCurrentUserRank(),
   ]);
 
   if (!userProfile) {
@@ -59,35 +66,51 @@ async function StudentsPageContent({
     selectedYear = (ay + (4 - gradeNum)).toString();
   }
 
+  const assignedCourses = courseManagersMap[userProfile.id] || [];
+  const isAdmin = userProfile.role === 'admin';
+  const isTeacher = userProfile.role === 'teacher';
+  const canManageCourseManagers = userRankInfo.rank <= 2;
+
   // 2. 해당 학년/졸업연도 학생 데이터 패칭
-  const teacherFilters = userProfile.role === 'teacher'
+  const teacherFilters = isTeacher && assignedCourses.length === 0
     ? {
         major: userProfile.assigned_major || undefined,
         classInfo: userProfile.assigned_class || undefined,
       }
     : undefined;
-  const rawStudentData = await getCachedFilteredStudentData(selectedYear, ay, teacherFilters);
+  const [rawStudentData, staffProfiles] = await Promise.all([
+    getCachedFilteredStudentData(selectedYear, ay, teacherFilters),
+    canManageCourseManagers ? getStaffListForCourseManagerAction() : Promise.resolve([]),
+  ]);
 
-  const isAdmin = userProfile.role === 'admin';
-  const isTeacher = userProfile.role === 'teacher';
   const rankingMap = {};
 
   let allStudentData = rawStudentData;
 
-  // 교직원일 경우 본인 담당 학반 데이터만 추출 (관리자는 전체)
-  if (isTeacher && userProfile.assigned_grade) {
-    const teacherGradYear = (ay + (4 - userProfile.assigned_grade)).toString();
-    if (selectedYear !== 'enrolled' && selectedYear !== teacherGradYear) {
-      allStudentData = [];
-    } else {
-      allStudentData = allStudentData.filter(s => s.graduation_year === parseInt(teacherGradYear));
-      if (userProfile.assigned_major) {
-        allStudentData = allStudentData.filter(s => s.major === userProfile.assigned_major);
+  // 교직원일 경우 본인 담당 학반 또는 본인 담당 코스 데이터만 추출 (관리자는 전체)
+  if (isTeacher) {
+    const teacherGradYear = userProfile.assigned_grade
+      ? (ay + (4 - userProfile.assigned_grade)).toString()
+      : null;
+    const assignedCourseSet = new Set(assignedCourses);
+
+    allStudentData = allStudentData.filter((s) => {
+      const inAssignedCourse =
+        assignedCourseSet.size > 0 &&
+        assignedCourseSet.has((s.employment_status || '').trim());
+      if (inAssignedCourse) return true;
+
+      if (!userProfile.assigned_grade || !teacherGradYear) {
+        return assignedCourseSet.size === 0;
       }
-      if (userProfile.assigned_class) {
-        allStudentData = allStudentData.filter(s => s.class_info === userProfile.assigned_class);
+      if (selectedYear !== 'enrolled' && selectedYear !== teacherGradYear) {
+        return false;
       }
-    }
+      if (s.graduation_year !== parseInt(teacherGradYear)) return false;
+      if (userProfile.assigned_major && s.major !== userProfile.assigned_major) return false;
+      if (userProfile.assigned_class && s.class_info !== userProfile.assigned_class) return false;
+      return true;
+    });
   }
 
 
@@ -151,6 +174,10 @@ async function StudentsPageContent({
           grade={effectiveGradeStr}
           selectedYear={selectedYear}
           academicYears={academicYears}
+          assignedCourses={assignedCourses}
+          courseManagersMap={courseManagersMap}
+          staffProfiles={staffProfiles}
+          canManageCourseManagers={canManageCourseManagers}
         />
       </div>
     </div>

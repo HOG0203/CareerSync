@@ -792,3 +792,102 @@ export async function saveUserCustomPermissionsAction(
     return { error: err.message || '저장 중 오류가 발생했습니다.' };
   }
 }
+
+const COURSE_MANAGERS_KEY = 'course_employment_managers';
+
+/**
+ * 전체 사용자의 담당 최종진로코스 맵 조회 ({ [userId]: string[] })
+ */
+export async function getCourseEmploymentManagersMapAction(): Promise<Record<string, string[]>> {
+  try {
+    const { data } = await supabaseAdmin
+      .from('system_settings')
+      .select('value')
+      .eq('key', COURSE_MANAGERS_KEY)
+      .maybeSingle();
+
+    if (data?.value && typeof data.value === 'object' && !Array.isArray(data.value)) {
+      return data.value as Record<string, string[]>;
+    }
+    return {};
+  } catch (err) {
+    console.error('Failed to get course employment managers:', err);
+    return {};
+  }
+}
+
+/**
+ * 관리자용: 전체 교직원-담당 최종진로코스 매핑 일괄 저장
+ */
+export async function saveCourseEmploymentManagersMapAction(
+  nextMap: Record<string, string[]>
+): Promise<{ success?: boolean; error?: string }> {
+  const { rank: actorRank } = await getCurrentUserRank();
+  if (actorRank > 2) {
+    return { error: '메인관리자 또는 서브관리자만 담당 코스를 설정할 수 있습니다.' };
+  }
+
+  try {
+    const sanitized: Record<string, string[]> = {};
+    Object.entries(nextMap || {}).forEach(([uid, courses]) => {
+      if (!uid || !Array.isArray(courses)) return;
+      const cleaned = Array.from(new Set(courses.map((c) => String(c).trim()).filter(Boolean)));
+      if (cleaned.length > 0) {
+        sanitized[uid] = cleaned;
+      }
+    });
+
+    const { error } = await supabaseAdmin
+      .from('system_settings')
+      .upsert(
+        {
+          key: COURSE_MANAGERS_KEY,
+          value: sanitized,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: 'key' }
+      );
+
+    if (error) {
+      return { error: error.message };
+    }
+
+    const { logAuditAction } = await import('@/lib/audit-logger');
+    await logAuditAction({
+      action_type: 'USER_ROLE_UPDATE',
+      target_name: '최종진로코스 담당자 설정',
+      details: { updatedCount: Object.keys(sanitized).length },
+    });
+
+    revalidateTag('system_settings');
+    revalidatePath('/students');
+    revalidatePath('/admin/users');
+    return { success: true };
+  } catch (err: any) {
+    return { error: err?.message || '저장 중 오류가 발생했습니다.' };
+  }
+}
+
+/**
+ * 담당 코스 설정용 전체 교직원(관리자/교사) 목록 조회
+ */
+export async function getStaffListForCourseManagerAction(): Promise<
+  { id: string; full_name: string | null; username: string | null; role: string }[]
+> {
+  try {
+    const { data } = await supabaseAdmin
+      .from('profiles')
+      .select('id, full_name, username, role')
+      .in('role', ['admin', 'teacher'])
+      .order('full_name', { ascending: true });
+    return (data || []) as {
+      id: string;
+      full_name: string | null;
+      username: string | null;
+      role: string;
+    }[];
+  } catch (err) {
+    console.error('Failed to load staff list:', err);
+    return [];
+  }
+}

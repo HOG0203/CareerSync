@@ -23,13 +23,6 @@ import {
   RecommendationSession
 } from './types';
 
-export type {
-  GradeExclusionRules,
-  EvaluationWeightsConfig,
-  CandidateScoreRecord,
-  RecommendationSession
-};
-
 /**
  * 학생 후보자의 배점 및 환산 점수 자동 계산 헬퍼
  */

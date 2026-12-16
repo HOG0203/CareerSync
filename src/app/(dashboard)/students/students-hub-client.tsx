@@ -5,6 +5,17 @@ import { useRouter, useSearchParams } from 'next/navigation';
 
 import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
+import { Button } from '@/components/ui/button';
+import { Badge } from '@/components/ui/badge';
+import { Checkbox } from '@/components/ui/checkbox';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import {
   Select,
   SelectContent,
@@ -18,13 +29,33 @@ import {
   Building2,
   HelpCircle,
   Search,
+  UserCog,
+  Loader2,
 } from 'lucide-react';
 import { StudentTable } from './student-table';
 import { ImportButton } from './import-button';
 import { ExportButton } from './export-button';
 import { MasterCertificate } from '@/app/(dashboard)/admin/settings/actions';
+import { saveCourseEmploymentManagersMapAction } from '@/app/(dashboard)/admin/users/actions';
 import { getMajorOrderIndex, sortCourseOptions } from '@/lib/student-utils';
 import { StudentsTableSkeleton } from './students-skeleton';
+import { useToast } from '@/hooks/use-toast';
+import { cn } from '@/lib/utils';
+
+const DEFAULT_FINAL_COURSE_LIST = [
+  '청솔반',
+  '취업맞춤반',
+  '중견기업반',
+  '반도체아카데미반',
+  '혁신인재반',
+];
+
+interface StaffProfileOption {
+  id: string;
+  full_name: string | null;
+  username: string | null;
+  role: string;
+}
 
 interface StudentsHubClientProps {
   initialData: any[];
@@ -38,6 +69,10 @@ interface StudentsHubClientProps {
   grade: number | string;
   selectedYear: string;
   academicYears: number[];
+  assignedCourses?: string[];
+  courseManagersMap?: Record<string, string[]>;
+  staffProfiles?: StaffProfileOption[];
+  canManageCourseManagers?: boolean;
 }
 
 export function StudentsHubClient({
@@ -52,14 +87,28 @@ export function StudentsHubClient({
   grade,
   selectedYear,
   academicYears,
+  assignedCourses = [],
+  courseManagersMap = {},
+  staffProfiles = [],
+  canManageCourseManagers = false,
 }: StudentsHubClientProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
+  const { toast } = useToast();
   const [searchTerm, setSearchTerm] = React.useState('');
   const [selectedMajor, setSelectedMajor] = React.useState<string>('all');
   const [selectedClass, setSelectedClass] = React.useState<string>('all');
   const [selectedStatus, setSelectedStatus] = React.useState<string>(searchParams.get('status') || 'all');
   const [selectedCourse, setSelectedCourse] = React.useState<string>('all');
+  const [showMyCourseOnly, setShowMyCourseOnly] = React.useState<boolean>(assignedCourses.length > 0);
+  const [isManagerModalOpen, setIsManagerModalOpen] = React.useState(false);
+  const [draftManagersMap, setDraftManagersMap] = React.useState<Record<string, string[]>>(courseManagersMap);
+  const [managerSearch, setManagerSearch] = React.useState('');
+  const [isSavingManagers, setIsSavingManagers] = React.useState(false);
+
+  React.useEffect(() => {
+    setDraftManagersMap(courseManagersMap);
+  }, [courseManagersMap]);
 
   // 스켈레톤 로딩 상태 (학년도/학년 서버 라우팅 및 학과/반/취업현황 필터링 공통)
   const [isPending, startTransition] = React.useTransition();
@@ -146,9 +195,27 @@ export function StudentsHubClient({
 
   const handleCourseChange = (newCourse: string) => {
     triggerClientFilter(() => {
+      setShowMyCourseOnly(false);
       setSelectedCourse(newCourse);
     });
   };
+
+  const handleToggleMyCourse = () => {
+    triggerClientFilter(() => {
+      setShowMyCourseOnly((prev) => {
+        const next = !prev;
+        if (next) setSelectedCourse('all');
+        return next;
+      });
+    });
+  };
+
+  const myCourseButtonLabel = React.useMemo(() => {
+    if (assignedCourses.length === 0) return '';
+    if (assignedCourses.length === 1) return `${assignedCourses[0]} 표시`;
+    if (assignedCourses.length === 2) return `${assignedCourses[0]}·${assignedCourses[1]} 표시`;
+    return `${assignedCourses[0]} 외 ${assignedCourses.length - 1}개 표시`;
+  }, [assignedCourses]);
 
   const isLoading = isNavigating || isPending || isFiltering;
 
@@ -193,7 +260,7 @@ export function StudentsHubClient({
     { label: '퇴사/포기', value: '퇴사/포기' },
   ];
 
-  // 3-2. 최종진로코스 옵션 추출
+  // 3-2. 최종진로코스 옵션 추출 (담당 코스를 최상단에 우선 정렬)
   const courseOptions = React.useMemo(() => {
     const set = new Set<string>();
     let hasEmpty = false;
@@ -202,8 +269,59 @@ export function StudentsHubClient({
       if (val) set.add(val);
       else hasEmpty = true;
     });
-    return { items: sortCourseOptions(set), hasEmpty };
-  }, [initialData]);
+    const assignedSet = new Set(assignedCourses);
+    const sorted = sortCourseOptions(set).sort((a, b) => {
+      const aAssigned = assignedSet.has(a) ? 0 : 1;
+      const bAssigned = assignedSet.has(b) ? 0 : 1;
+      return aAssigned - bAssigned;
+    });
+    return { items: sorted, hasEmpty };
+  }, [initialData, assignedCourses]);
+
+  const allManageableCourses = React.useMemo(() => {
+    const set = new Set<string>(DEFAULT_FINAL_COURSE_LIST);
+    courseOptions.items.forEach((c) => set.add(c));
+    Object.values(draftManagersMap).forEach((list) => {
+      (list || []).forEach((c) => c && set.add(c));
+    });
+    return sortCourseOptions(set);
+  }, [courseOptions.items, draftManagersMap]);
+
+  const handleToggleStaffCourse = (userId: string, course: string) => {
+    setDraftManagersMap((prev) => {
+      const cur = prev[userId] || [];
+      const exists = cur.includes(course);
+      const nextList = exists ? cur.filter((c) => c !== course) : [...cur, course];
+      const next = { ...prev };
+      if (nextList.length > 0) {
+        next[userId] = nextList;
+      } else {
+        delete next[userId];
+      }
+      return next;
+    });
+  };
+
+  const handleSaveManagers = async () => {
+    setIsSavingManagers(true);
+    try {
+      const res = await saveCourseEmploymentManagersMapAction(draftManagersMap);
+      if (res.error) {
+        toast({ variant: 'destructive', title: '저장 실패', description: res.error });
+        return;
+      }
+      toast({
+        title: '담당 코스 설정 저장 완료',
+        description: '교직원별 담당 최종진로코스가 즉시 반영되었습니다.',
+      });
+      setIsManagerModalOpen(false);
+      router.refresh();
+    } catch (err: any) {
+      toast({ variant: 'destructive', title: '저장 실패', description: err?.message || '오류가 발생했습니다.' });
+    } finally {
+      setIsSavingManagers(false);
+    }
+  };
 
   // 학과 변경 시 반 필터 유효성 검사
   React.useEffect(() => {
@@ -227,7 +345,10 @@ export function StudentsHubClient({
           return false;
         }
       }
-      if (selectedCourse !== 'all') {
+      if (showMyCourseOnly && assignedCourses.length > 0) {
+        const empStatus = (student.employment_status || '').trim();
+        if (!assignedCourses.includes(empStatus)) return false;
+      } else if (selectedCourse !== 'all') {
         const empStatus = (student.employment_status || '').trim();
         if (selectedCourse === '__empty__') {
           if (empStatus !== '') return false;
@@ -237,7 +358,7 @@ export function StudentsHubClient({
       }
       return true;
     });
-  }, [initialData, selectedMajor, selectedClass, selectedStatus, selectedCourse]);
+  }, [initialData, selectedMajor, selectedClass, selectedStatus, selectedCourse, showMyCourseOnly, assignedCourses]);
 
 
   // 상위 필터 + 아래 시트 열 필터가 모두 반영된 최종 실시간 유효 데이터
@@ -422,17 +543,20 @@ export function StudentsHubClient({
               </Select>
 
               {/* 최종진로코스 셀렉트 */}
-              <Select value={selectedCourse} onValueChange={handleCourseChange}>
-                <SelectTrigger className="w-[140px] h-9 text-xs font-bold rounded-xl border-slate-200">
+              <Select value={showMyCourseOnly ? 'all' : selectedCourse} onValueChange={handleCourseChange}>
+                <SelectTrigger className="w-[150px] h-9 text-xs font-bold rounded-xl border-slate-200">
                   <SelectValue placeholder="최종진로코스" />
                 </SelectTrigger>
                 <SelectContent className="rounded-xl">
                   <SelectItem value="all" className="text-xs font-bold">전체 최종진로코스</SelectItem>
-                  {courseOptions.items.map((c) => (
-                    <SelectItem key={c} value={c} className="text-xs font-medium">
-                      {c}
-                    </SelectItem>
-                  ))}
+                  {courseOptions.items.map((c) => {
+                    const isMine = assignedCourses.includes(c);
+                    return (
+                      <SelectItem key={c} value={c} className="text-xs font-medium">
+                        {isMine ? `[담당] ${c}` : c}
+                      </SelectItem>
+                    );
+                  })}
                   {courseOptions.hasEmpty && (
                     <SelectItem value="__empty__" className="text-xs font-medium text-muted-foreground">
                       미지정
@@ -440,6 +564,35 @@ export function StudentsHubClient({
                   )}
                 </SelectContent>
               </Select>
+
+              {/* [담당코스명] 표시 토글 버튼 */}
+              {assignedCourses.length > 0 && (
+                <Button
+                  type="button"
+                  variant={showMyCourseOnly ? 'default' : 'outline'}
+                  size="sm"
+                  onClick={handleToggleMyCourse}
+                  title={`담당 코스(${assignedCourses.join(', ')}) 학생만 필터링`}
+                  className={cn(
+                    'h-9 px-3 rounded-xl text-xs font-extrabold whitespace-nowrap transition-all gap-1.5',
+                    showMyCourseOnly
+                      ? 'bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs'
+                      : 'border-indigo-200 text-indigo-700 bg-indigo-50/50 hover:bg-indigo-100/70'
+                  )}
+                >
+                  <span>{myCourseButtonLabel}</span>
+                  <span
+                    className={cn(
+                      'px-1.5 py-0.5 rounded-md text-[10px] font-black leading-none',
+                      showMyCourseOnly
+                        ? 'bg-white/20 text-white'
+                        : 'bg-indigo-100 text-indigo-700'
+                    )}
+                  >
+                    {showMyCourseOnly ? 'ON' : 'OFF'}
+                  </span>
+                </Button>
+              )}
             </div>
 
             {/* 우측 검색창 및 가져오기/내보내기 액션 버튼 */}
@@ -455,6 +608,19 @@ export function StudentsHubClient({
               </div>
 
               <div className="flex items-center gap-1.5 shrink-0">
+                {canManageCourseManagers && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setIsManagerModalOpen(true)}
+                    className="h-9 px-2.5 rounded-xl text-xs font-bold border-slate-200 text-slate-700 hover:bg-slate-50 gap-1"
+                    title="교직원별 담당 최종진로코스를 지정합니다"
+                  >
+                    <UserCog className="h-3.5 w-3.5 text-indigo-600" />
+                    <span className="hidden md:inline">담당 코스 설정</span>
+                  </Button>
+                )}
                 <ImportButton defaultMode="comprehensive" />
                 <ExportButton
                   data={effectiveData}
@@ -490,6 +656,131 @@ export function StudentsHubClient({
           </div>
         </CardContent>
       </Card>
+
+      {/* 메인/서브 관리자 전용: 교직원별 담당 최종진로코스 설정 다이얼로그 */}
+      {canManageCourseManagers && (
+        <Dialog open={isManagerModalOpen} onOpenChange={setIsManagerModalOpen}>
+          <DialogContent className="w-[95vw] sm:max-w-[680px] max-h-[88vh] p-0 flex flex-col overflow-hidden rounded-2xl bg-white border border-slate-200 shadow-2xl">
+            <DialogHeader className="p-4 sm:p-5 border-b bg-slate-50/80 shrink-0">
+              <div className="flex items-center gap-3">
+                <div className="h-10 w-10 rounded-xl bg-indigo-50 border border-indigo-100 text-indigo-600 flex items-center justify-center shrink-0">
+                  <UserCog className="h-5 w-5" />
+                </div>
+                <div>
+                  <DialogTitle className="text-base sm:text-lg font-bold text-slate-900">
+                    담당 최종진로코스 설정
+                  </DialogTitle>
+                  <DialogDescription className="text-xs text-slate-500 font-medium mt-0.5">
+                    교직원별로 담당 코스를 지정하면 페이지 접속 시 본인 담당 코스 학생이 자동으로 먼저 표시됩니다.
+                  </DialogDescription>
+                </div>
+              </div>
+            </DialogHeader>
+
+            <div className="p-3 sm:px-5 border-b border-slate-100 bg-white shrink-0">
+              <div className="relative">
+                <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-slate-400" />
+                <Input
+                  value={managerSearch}
+                  onChange={(e) => setManagerSearch(e.target.value)}
+                  placeholder="교직원 이름 또는 아이디 검색..."
+                  className="pl-8 h-9 text-xs rounded-xl border-slate-200"
+                />
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-2.5">
+              {staffProfiles
+                .filter((sp) => {
+                  const q = managerSearch.trim().toLowerCase();
+                  if (!q) return true;
+                  return (
+                    (sp.full_name || '').toLowerCase().includes(q) ||
+                    (sp.username || '').toLowerCase().includes(q)
+                  );
+                })
+                .map((sp) => {
+                  const selected = draftManagersMap[sp.id] || [];
+                  const displayName = sp.full_name || sp.username || sp.id;
+                  return (
+                    <div
+                      key={sp.id}
+                      className="rounded-xl border border-slate-200/80 p-3 bg-slate-50/40 space-y-2"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="text-xs font-extrabold text-slate-800 truncate">
+                            {displayName}
+                          </span>
+                          <Badge
+                            variant="outline"
+                            className={cn(
+                              'text-[10px] font-bold px-1.5 py-0 h-4',
+                              sp.role === 'admin'
+                                ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                                : 'bg-white text-slate-600 border-slate-200'
+                            )}
+                          >
+                            {sp.role === 'admin' ? '관리자' : '교사'}
+                          </Badge>
+                        </div>
+                        {selected.length > 0 && (
+                          <span className="text-[11px] font-bold text-indigo-600 shrink-0">
+                            {selected.length}개 담당
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        {allManageableCourses.map((course) => {
+                          const checked = selected.includes(course);
+                          return (
+                            <label
+                              key={course}
+                              className={cn(
+                                'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs font-bold cursor-pointer transition-colors',
+                                checked
+                                  ? 'bg-indigo-50 border-indigo-300 text-indigo-800'
+                                  : 'bg-white border-slate-200 text-slate-600 hover:bg-slate-50'
+                              )}
+                            >
+                              <Checkbox
+                                checked={checked}
+                                onCheckedChange={() => handleToggleStaffCourse(sp.id, course)}
+                              />
+                              <span>{course}</span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })}
+            </div>
+
+            <DialogFooter className="p-4 border-t bg-slate-50/80 shrink-0 flex items-center justify-end gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setIsManagerModalOpen(false)}
+                className="rounded-xl text-xs font-bold"
+              >
+                취소
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                onClick={handleSaveManagers}
+                disabled={isSavingManagers}
+                className="rounded-xl text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white gap-1.5"
+              >
+                {isSavingManagers && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                저장하기
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+      )}
 
     </div>
   );
