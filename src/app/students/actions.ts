@@ -109,17 +109,55 @@ function buildAcademicHistoryRecord(studentUuid: string, info: any, baseYear: nu
 import { parseCSVText } from '@/lib/student-utils';
 
 
-export async function bulkPromoteFromExcel(csvData: string) {
+export async function bulkPromoteFromExcel(
+  csvData: string,
+  options?: { targetAcademicYear?: number; sourceGraduationYear?: number }
+) {
   if ((await getCurrentUserProfile())?.role !== 'admin') return { success: false, count: 0, error: '관리자 권한이 필요합니다.' };
   const supabase = await createClient()
   const parsedRows = parseCSVText(csvData);
   if (parsedRows.length <= 1) return { success: false, count: 0, errors: ['데이터 행이 없습니다.'] };
   
   const dataRows = parsedRows.slice(1);
-  const settings = await getSystemSettings()
 
-  let successCount = 0;
-  let errors = [];
+  // 1. 기준 설정, 전체 학생, 담임 교사 목록을 병렬로 1회 일괄 조회 (N+1 제거)
+  const [settings, studentsRes, teachersRes] = await Promise.all([
+    getSystemSettings(),
+    supabase.from('students').select('id, student_id, graduation_year, major, class_info, student_number'),
+    supabase
+      .from('profiles')
+      .select('username, assigned_major, assigned_class, assigned_grade')
+      .not('assigned_major', 'is', null),
+  ]);
+
+  if (studentsRes.error) {
+    return { success: false, count: 0, error: `학생 목록 조회 실패: ${studentsRes.error.message}` };
+  }
+
+  const targetAcademicYear = options?.targetAcademicYear || settings.baseYear;
+  const sourceGraduationYear = options?.sourceGraduationYear;
+  const isFuturePrePromotion = targetAcademicYear > settings.baseYear;
+
+  const byStudentId = new Map<string, any>();
+  const byPrevKey = new Map<string, any>();
+  (studentsRes.data || []).forEach((s: any) => {
+    if (sourceGraduationYear && s.graduation_year !== sourceGraduationYear) return;
+    if (s.student_id) byStudentId.set(String(s.student_id).trim(), s);
+    if (s.major && s.class_info && s.student_number !== null && s.student_number !== undefined) {
+      byPrevKey.set(`${String(s.major).trim()}|${String(s.class_info).trim()}|${String(s.student_number).trim()}`, s);
+    }
+  });
+
+  const teachers = teachersRes.data || [];
+  const nowIso = new Date().toISOString();
+  const pendingUpdates: {
+    id: string;
+    studentName: string;
+    payload: Record<string, any> | null;
+    prevHistory: any;
+    nextHistory: any;
+  }[] = [];
+  const errors: string[] = [];
 
   for (const values of dataRows) {
     let student_id: string | null = null;
@@ -176,27 +214,16 @@ export async function bulkPromoteFromExcel(csvData: string) {
 
     if (!next_major || !next_class || !next_number) continue;
 
-    // 학생 조회
+    // O(1) 메모리 조회
     let student: any = null;
-
     if (student_id) {
-      const { data } = await supabase
-        .from('students')
-        .select('id, graduation_year')
-        .eq('student_id', student_id)
-        .maybeSingle();
-      student = data;
+      student = byStudentId.get(String(student_id).trim()) || null;
     }
-
     if (!student && prev_major && prev_class && prev_number) {
-      const { data } = await supabase
-        .from('students')
-        .select('id, graduation_year')
-        .eq('major', prev_major)
-        .eq('class_info', prev_class)
-        .eq('student_number', prev_number)
-        .maybeSingle();
-      student = data;
+      student =
+        byPrevKey.get(
+          `${String(prev_major).trim()}|${String(prev_class).trim()}|${String(prev_number).trim()}`
+        ) || null;
     }
 
     if (!student) {
@@ -204,36 +231,108 @@ export async function bulkPromoteFromExcel(csvData: string) {
       continue;
     }
 
-    // 인적사항 및 출신중학교 업데이트
-    const updatePayload: Record<string, any> = { 
-      major: next_major,
-      class_info: next_class,
-      student_number: next_number,
-      updated_at: new Date().toISOString()
-    };
-    if (middle_school !== null && middle_school !== undefined && middle_school.length > 0) {
-      updatePayload.middle_school = middle_school;
-    }
+    const updatePayload: Record<string, any> | null = isFuturePrePromotion
+      ? (middle_school !== null && middle_school !== undefined && middle_school.length > 0
+          ? { middle_school, updated_at: nowIso }
+          : null)
+      : {
+          major: next_major,
+          class_info: next_class,
+          student_number: next_number,
+          updated_at: nowIso,
+          ...(middle_school !== null && middle_school !== undefined && middle_school.length > 0
+            ? { middle_school }
+            : {}),
+        };
 
-    const { error: updateError } = await supabase
-      .from('students')
-      .update(updatePayload)
-      .eq('id', student.id);
+    // 사전 진급 시 현재 학년도(baseYear) 기존 반편성 이력이 유실되지 않도록 먼저 보존
+    const prevHistory = isFuturePrePromotion
+      ? buildAcademicHistoryRecord(
+          student.id,
+          {
+            major: student.major,
+            class_info: student.class_info,
+            student_number: student.student_number,
+            graduation_year: student.graduation_year,
+          },
+          settings.baseYear,
+          teachers
+        )
+      : null;
 
-    if (!updateError) {
-      successCount++;
-      await syncAcademicHistory(supabase, student.id, {
+    const nextHistory = buildAcademicHistoryRecord(
+      student.id,
+      {
         major: next_major,
         class_info: next_class,
         student_number: next_number,
-        graduation_year: student.graduation_year
-      }, settings.baseYear);
-      // [I/O 보호] 진급 처리 5건마다 30ms 미세 지연으로 DB 순간 폭주 방지
-      if (successCount % 5 === 0) {
-        await new Promise(res => setTimeout(res, 30));
+        graduation_year: student.graduation_year,
+      },
+      targetAcademicYear,
+      teachers
+    );
+
+    pendingUpdates.push({
+      id: student.id,
+      studentName: student_name || student.id,
+      payload: updatePayload,
+      prevHistory,
+      nextHistory,
+    });
+  }
+
+  // 2. 학생 정보 병렬 청크 업데이트 (25건씩 동시 처리)
+  let successCount = 0;
+  const prevAcademicHistories: any[] = [];
+  const nextAcademicHistories: any[] = [];
+  const UPDATE_BATCH_SIZE = 25;
+
+  for (let i = 0; i < pendingUpdates.length; i += UPDATE_BATCH_SIZE) {
+    const batch = pendingUpdates.slice(i, i + UPDATE_BATCH_SIZE);
+    const updatesWithPayload = batch.filter((item) => item.payload !== null);
+    const results =
+      updatesWithPayload.length > 0
+        ? await Promise.all(
+            updatesWithPayload.map((item) =>
+              supabase.from('students').update(item.payload!).eq('id', item.id)
+            )
+          )
+        : [];
+    const errorById = new Map<string, string>();
+    results.forEach((res, idx) => {
+      if (res.error) errorById.set(updatesWithPayload[idx].id, res.error.message);
+    });
+
+    batch.forEach((item) => {
+      const errMsg = errorById.get(item.id);
+      if (!errMsg) {
+        successCount++;
+        if (item.prevHistory) prevAcademicHistories.push(item.prevHistory);
+        if (item.nextHistory) nextAcademicHistories.push(item.nextHistory);
+      } else {
+        errors.push(`${item.studentName} 업데이트 실패: ${errMsg}`);
       }
-    } else {
-      errors.push(`${student_name || student.id} 업데이트 실패: ${updateError.message}`);
+    });
+  }
+
+  // 3. 학적 이력(student_academic_history) 100건 단위 일괄 Upsert
+  const HISTORY_CHUNK_SIZE = 100;
+  for (let i = 0; i < prevAcademicHistories.length; i += HISTORY_CHUNK_SIZE) {
+    const chunk = prevAcademicHistories.slice(i, i + HISTORY_CHUNK_SIZE);
+    const { error: hErr } = await supabase
+      .from('student_academic_history')
+      .upsert(chunk, { onConflict: 'student_id, academic_year' });
+    if (hErr) {
+      console.error('기존 학년도 이력 보존 오류:', hErr);
+    }
+  }
+  for (let i = 0; i < nextAcademicHistories.length; i += HISTORY_CHUNK_SIZE) {
+    const chunk = nextAcademicHistories.slice(i, i + HISTORY_CHUNK_SIZE);
+    const { error: hErr } = await supabase
+      .from('student_academic_history')
+      .upsert(chunk, { onConflict: 'student_id, academic_year' });
+    if (hErr) {
+      console.error('학적 이력 일괄 동기화 오류:', hErr);
     }
   }
 

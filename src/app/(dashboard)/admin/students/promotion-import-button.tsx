@@ -26,6 +26,26 @@ export function PromotionImportButton({ currentData, baseYear }: PromotionImport
   const [isOpen, setIsOpen] = React.useState(false)
   const [isPending, setIsPending] = React.useState(false)
   const [selectedFile, setSelectedFile] = React.useState<File | null>(null)
+  const availableGradYears = React.useMemo(() => {
+    const set = new Set<number>()
+    currentData.forEach((s) => {
+      if (s?.graduation_year) set.add(Number(s.graduation_year))
+    })
+    return Array.from(set).sort((a, b) => a - b)
+  }, [currentData])
+  const singleGradYear = availableGradYears.length === 1 ? availableGradYears[0] : undefined
+  const curGrade = singleGradYear ? 4 - (singleGradYear - baseYear) : null
+  const isGraduatingThird = curGrade === 3
+  const targetAcademicYear = isGraduatingThird ? baseYear : baseYear + 1
+  const promotionLabel = React.useMemo(() => {
+    if (singleGradYear && curGrade && curGrade >= 1 && curGrade <= 2) {
+      return `${baseYear}학년도 ${curGrade}학년 → ${targetAcademicYear}학년도 ${curGrade + 1}학년`
+    }
+    if (isGraduatingThird) {
+      return `${baseYear}학년도 3학년 (졸업예정)`
+    }
+    return `${baseYear}학년도 → ${targetAcademicYear}학년도 진급`
+  }, [baseYear, curGrade, isGraduatingThird, singleGradYear, targetAcademicYear])
   const { toast } = useToast()
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -48,7 +68,10 @@ export function PromotionImportButton({ currentData, baseYear }: PromotionImport
         content = euckrDecoder.decode(buffer);
       }
 
-      const result: any = await bulkPromoteFromExcel(content)
+      const result: any = await bulkPromoteFromExcel(content, {
+        targetAcademicYear,
+        sourceGraduationYear: singleGradYear,
+      })
       
       if (result.error || result.errors) {
         toast({ 
@@ -71,9 +94,9 @@ export function PromotionImportButton({ currentData, baseYear }: PromotionImport
 
 
   const downloadTemplate = () => {
-    const headers = ["성명", "기존 학과", "기존 반", "기존 번호", "진급 후 학과", "진급 후 반", "진급 후 번호", "출신중학교"];
+    const headers = ["성명", "기존 학과", "기존 반", "기존 번호", "진급 후 학과", "진급 후 반", "진급 후 번호"];
     
-    // 현재 필터링된 데이터만 내보내기
+    // 현재 필터링된 데이터 내보내기
     const rows = currentData.map(s => [
       s.student_name || '',
       s.major || '',
@@ -82,7 +105,6 @@ export function PromotionImportButton({ currentData, baseYear }: PromotionImport
       '', // 진급 후 학과 (빈칸)
       '', // 진급 후 반 (빈칸)
       '', // 진급 후 번호 (빈칸)
-      s.middle_school || '' // 출신중학교
     ]);
 
     const csvContent = [
@@ -94,7 +116,8 @@ export function PromotionImportButton({ currentData, baseYear }: PromotionImport
     const blob = new Blob([BOM + csvContent], { type: 'text/csv;charset=utf-8;' })
     const link = document.createElement('a')
     link.href = URL.createObjectURL(blob)
-    link.download = `${baseYear}학년도_진급및입학_양식.csv`
+    const gradSuffix = singleGradYear ? `_${singleGradYear}년졸업` : ''
+    link.download = `${targetAcademicYear}학년도${gradSuffix}_진급_양식.csv`
     link.click()
   }
 
@@ -127,12 +150,22 @@ export function PromotionImportButton({ currentData, baseYear }: PromotionImport
           <div className="flex items-center justify-between p-4 border rounded-md bg-emerald-50 border-emerald-100">
             <div className="space-y-1">
               <p className="text-sm font-bold text-emerald-800">1. 서식 다운로드</p>
-              <p className="text-xs text-emerald-600">현재 학생 목록 및 출신중학교 항목이 포함된 서식을 받습니다.</p>
+              <p className="text-xs text-emerald-600">현재 학생 목록이 포함된 진급 서식을 받습니다.</p>
             </div>
             <Button size="sm" variant="secondary" onClick={downloadTemplate} className="bg-white hover:bg-emerald-100 text-emerald-700 border-emerald-200 cursor-pointer">
               <Download className="mr-2 h-3 w-3" />
               서식 받기
             </Button>
+          </div>
+          <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-3.5 py-2.5 flex items-center justify-between gap-2">
+            <span className="text-xs font-extrabold text-emerald-900">
+              {promotionLabel}
+            </span>
+            {targetAcademicYear > baseYear && (
+              <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-white text-emerald-700 border border-emerald-200 shrink-0">
+                {baseYear}학년도 반편성 보존
+              </span>
+            )}
           </div>
           <div className="space-y-2">
             <p className="text-sm font-bold text-slate-700">2. 파일 선택 및 업로드</p>
@@ -152,8 +185,7 @@ export function PromotionImportButton({ currentData, baseYear }: PromotionImport
           <div className="bg-slate-50 p-3 rounded-md border border-slate-100 mt-2">
             <ul className="text-[10px] text-slate-500 space-y-1 list-disc pl-4">
               <li><b>진급 정보:</b> E, F, G열(진급 후 학과, 반, 번호)을 기입하면 신규 학반이 지정됩니다.</li>
-              <li><b>출신중학교:</b> H열(출신중학교)을 기입하면 1학년 신입생 배치 및 출신중학교 데이터가 일괄 반영됩니다.</li>
-              <li><b>주의:</b> 학번/이름이 일치하는 학생 정보가 갱신됩니다.</li>
+              <li><b>주의:</b> 선택한 졸업연도의 기존 학과·반·번호가 일치하는 학생 정보가 갱신됩니다.</li>
             </ul>
           </div>
         </div>

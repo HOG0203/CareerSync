@@ -41,10 +41,14 @@ export default function LowerGradeView({
     s.career_aspiration !== '진로미결정'
   ).length;
 
-  // 취업 희망 학생 계산 로직
+  // 취업 희망 학생 계산 로직 (제외인정자는 모수에서 제외)
   const employmentDesireStudents = filteredData.filter(s => 
     s.career_aspiration === '취업'
   ).length;
+  const excludedStudents = filteredData.filter(
+    (s) => s.career_aspiration === '제외인정자' || s.business_type === '제외인정자'
+  ).length;
+  const employmentDenominator = Math.max(0, totalStudents - excludedStudents);
 
   const certificateHolders = filteredData.filter(s => (s.certificates?.length || 0) > 0).length;
 
@@ -70,7 +74,10 @@ export default function LowerGradeView({
   };
 
   const decidedRate = totalStudents > 0 ? ((decidedCareerStudents / totalStudents) * 100).toFixed(1) : '0';
-  const employmentRate = totalStudents > 0 ? ((employmentDesireStudents / totalStudents) * 100).toFixed(1) : '0';
+  const employmentRate =
+    employmentDenominator > 0
+      ? ((employmentDesireStudents / employmentDenominator) * 100).toFixed(1)
+      : '0';
   const certRate = totalStudents > 0 ? ((certificateHolders / totalStudents) * 100).toFixed(1) : '0';
 
   return (
@@ -94,10 +101,11 @@ export default function LowerGradeView({
         <Card className="border-slate-200/80 shadow-2xs bg-white rounded-2xl">
           <CardContent className="p-3.5 sm:p-4 flex items-center justify-between">
             <div>
-              <p className="text-xs sm:text-sm font-bold text-slate-600">
-                진로 결정 학생 <span className="text-[11px] sm:text-xs font-normal text-slate-400">({decidedRate}%)</span>
+              <p className="text-xs sm:text-sm font-bold text-slate-600">진로 결정 학생</p>
+              <p className="text-xl sm:text-2xl font-black text-purple-600 mt-0.5 flex items-baseline gap-1.5">
+                <span>{decidedRate}%</span>
+                <span className="text-xs sm:text-sm font-semibold text-slate-400">({decidedCareerStudents}명)</span>
               </p>
-              <p className="text-xl sm:text-2xl font-black text-purple-600 mt-0.5">{decidedCareerStudents}명</p>
             </div>
             <div className="p-2.5 rounded-xl bg-purple-50 text-purple-600 border border-purple-100">
               <Target className="h-5 w-5" />
@@ -109,10 +117,18 @@ export default function LowerGradeView({
         <Card className="border-slate-200/80 shadow-2xs bg-white rounded-2xl">
           <CardContent className="p-3.5 sm:p-4 flex items-center justify-between">
             <div>
-              <p className="text-xs sm:text-sm font-bold text-slate-600">
-                취업 희망자 <span className="text-[11px] sm:text-xs font-normal text-slate-400">({employmentRate}%)</span>
+              <p className="text-xs sm:text-sm font-bold text-slate-600">취업 희망자</p>
+              <p
+                className="text-xl sm:text-2xl font-black text-emerald-600 mt-0.5 flex items-baseline gap-1.5"
+                title={
+                  excludedStudents > 0
+                    ? `전체 ${totalStudents}명 중 제외인정자 ${excludedStudents}명 제외 (모수 ${employmentDenominator}명)`
+                    : `전체 ${totalStudents}명 기준`
+                }
+              >
+                <span>{employmentRate}%</span>
+                <span className="text-xs sm:text-sm font-semibold text-slate-400">({employmentDesireStudents}명)</span>
               </p>
-              <p className="text-xl sm:text-2xl font-black text-emerald-600 mt-0.5">{employmentDesireStudents}명</p>
             </div>
             <div className="p-2.5 rounded-xl bg-emerald-50 text-emerald-600 border border-emerald-100">
               <Briefcase className="h-5 w-5" />
@@ -124,10 +140,11 @@ export default function LowerGradeView({
         <Card className="border-slate-200/80 shadow-2xs bg-white rounded-2xl">
           <CardContent className="p-3.5 sm:p-4 flex items-center justify-between">
             <div>
-              <p className="text-xs sm:text-sm font-bold text-slate-600">
-                자격증 보유자 <span className="text-[11px] sm:text-xs font-normal text-slate-400">({certRate}%)</span>
+              <p className="text-xs sm:text-sm font-bold text-slate-600">자격증 보유자</p>
+              <p className="text-xl sm:text-2xl font-black text-blue-600 mt-0.5 flex items-baseline gap-1.5">
+                <span>{certRate}%</span>
+                <span className="text-xs sm:text-sm font-semibold text-slate-400">({certificateHolders}명)</span>
               </p>
-              <p className="text-xl sm:text-2xl font-black text-blue-600 mt-0.5">{certificateHolders}명</p>
             </div>
             <div className="p-2.5 rounded-xl bg-blue-50 text-blue-600 border border-blue-100">
               <Award className="h-5 w-5" />
