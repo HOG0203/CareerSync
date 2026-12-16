@@ -590,9 +590,12 @@ export async function changeStudentPassword(formData: FormData) {
 }
 
 export async function logout() {
-  const supabase = await createClient()
-  await supabase.auth.signOut()
-  revalidatePath('/', 'layout')
+  try {
+    const supabase = await createClient()
+    await supabase.auth.signOut({ scope: 'local' })
+  } catch (e) {
+    console.error('Server signOut error:', e)
+  }
   return { success: true }
 }
 
