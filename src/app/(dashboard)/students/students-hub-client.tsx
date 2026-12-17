@@ -31,10 +31,12 @@ import {
   Search,
   UserCog,
   Loader2,
+  Printer,
 } from 'lucide-react';
 import { StudentTable } from './student-table';
 import { ImportButton } from './import-button';
 import { ExportButton } from './export-button';
+import { AttendanceSheetModal } from './attendance-sheet-modal';
 import { MasterCertificate } from '@/app/(dashboard)/admin/settings/actions';
 import { saveCourseEmploymentManagersMapAction } from '@/app/(dashboard)/admin/users/actions';
 import { getMajorOrderIndex, sortCourseOptions } from '@/lib/student-utils';
@@ -105,6 +107,7 @@ export function StudentsHubClient({
   const [draftManagersMap, setDraftManagersMap] = React.useState<Record<string, string[]>>(courseManagersMap);
   const [managerSearch, setManagerSearch] = React.useState('');
   const [isSavingManagers, setIsSavingManagers] = React.useState(false);
+  const [isAttendanceModalOpen, setIsAttendanceModalOpen] = React.useState(false);
 
   React.useEffect(() => {
     setDraftManagersMap(courseManagersMap);
@@ -627,6 +630,17 @@ export function StudentsHubClient({
                   filename={`${parseInt(selectedYear) - 1}학년도_${grade}학년_취업실습종합현황_${new Date().toLocaleDateString()}.csv`}
                   type="comprehensive"
                 />
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setIsAttendanceModalOpen(true)}
+                  className="h-9 px-2.5 rounded-xl text-xs font-bold border-slate-200 text-slate-700 hover:bg-slate-50 gap-1"
+                  title="현재 필터된 학생 명단으로 출석부를 인쇄하거나 엑셀로 저장합니다"
+                >
+                  <Printer className="h-3.5 w-3.5 text-emerald-600" />
+                  <span className="hidden sm:inline">출석부</span>
+                </Button>
               </div>
             </div>
           </div>
@@ -781,6 +795,31 @@ export function StudentsHubClient({
           </DialogContent>
         </Dialog>
       )}
+
+      {/* 필터된 학생 출석부 출력 모달 */}
+      <AttendanceSheetModal
+        isOpen={isAttendanceModalOpen}
+        onClose={() => setIsAttendanceModalOpen(false)}
+        students={effectiveData}
+        currentAY={currentAY}
+        grade={grade}
+        filterLabel={
+          showMyCourseOnly && assignedCourses.length > 0
+            ? assignedCourses.join('·')
+            : [
+                selectedMajor !== 'all' ? selectedMajor : '',
+                selectedClass !== 'all' ? `${selectedClass}반` : '',
+                selectedCourse !== 'all'
+                  ? selectedCourse === '__empty__'
+                    ? '코스미지정'
+                    : selectedCourse
+                  : '',
+                selectedStatus !== 'all' ? selectedStatus : '',
+              ]
+                .filter(Boolean)
+                .join(' ')
+        }
+      />
 
     </div>
   );
