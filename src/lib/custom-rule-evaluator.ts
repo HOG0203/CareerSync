@@ -253,9 +253,15 @@ function evaluateCondition(
     return queries.some((q) => lowerCerts.some((c) => c.includes(q)));
   }
 
-  // 11. 내신 석차(%)
+  // 11. 내신 석차(%) - getYearlyRankingsSummary의 totalRank / schoolTotal 기반 산출
   if (cat === 'rank') {
-    const pct = rankingSummary?.rank_percentile;
+    const pct =
+      rankingSummary?.rank_percentile ??
+      (rankingSummary?.totalRank > 0 &&
+      rankingSummary?.schoolTotal > 0 &&
+      rankingSummary?.maxPossible > 0
+        ? (rankingSummary.totalRank / rankingSummary.schoolTotal) * 100
+        : null);
     const numOp: ConditionOperator = cond.operator || 'lte';
     return evalNumericOperator(pct, cond.value, cond.valueTo, numOp);
   }
