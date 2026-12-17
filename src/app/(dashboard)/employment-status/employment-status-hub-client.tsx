@@ -24,6 +24,7 @@ import {
   Loader2,
   Landmark,
   Briefcase,
+  Download,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { StudentEmploymentData } from '@/lib/data';
@@ -100,6 +101,7 @@ export function EmploymentStatusHubClient({
   // 자유 커스텀 조건 조합 검색 상태
   const [customRule, setCustomRule] = React.useState<CustomRule | null>(null);
   const [isCustomModalOpen, setIsCustomModalOpen] = React.useState(false);
+  const [showOnlyMatched, setShowOnlyMatched] = React.useState(false);
 
   // 성적/석차/출결 랭킹 요약 데이터 비동기 캐싱 (조건 조합 검색 출결/성적 평가용)
   const [rankingMap, setRankingMap] = React.useState<Record<string, any>>({});
@@ -288,14 +290,41 @@ export function EmploymentStatusHubClient({
     return count;
   }, [searchIndexMap, searchQuery]);
 
-  // 4-2. 조건 조합 검색 시 매칭된 학생 수 계산
-  const customMatchedCount = React.useMemo(() => {
+  // 4-2. 조건 조합 검색 시 매칭된 학생 목록 계산
+  const customMatchedStudents = React.useMemo(() => {
     if (!customRule || !customRule.conditions || customRule.conditions.length === 0) return null;
     return filteredData.filter((student) => {
       const summary = rankingMap[student.id];
       return evaluateCustomRuleMatch(student, customRule, summary);
-    }).length;
+    });
   }, [filteredData, customRule, rankingMap]);
+  const customMatchedCount = customMatchedStudents ? customMatchedStudents.length : null;
+
+  const handleExportCustomMatchedCsv = () => {
+    if (!customMatchedStudents || customMatchedStudents.length === 0) return;
+    const headers = ['학과', '반', '번호', '성명', '진로희망', '최종진로코스', '취업상태', '기업유형', '회사명', '보유자격증'];
+    const rows = customMatchedStudents.map((s) => [
+      s.major || '',
+      s.class_info || '',
+      s.student_number || '',
+      s.student_name || '',
+      s.career_aspiration || '',
+      s.employment_status || '',
+      s.business_type || '',
+      s.company_type || '',
+      s.company || '',
+      Array.isArray(s.certificates) ? s.certificates.join(', ') : (s.certificates || ''),
+    ]);
+    const csv = [
+      headers.join(','),
+      ...rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(',')),
+    ].join('\n');
+    const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = `조건조합검색_결과_${customMatchedStudents.length}명.csv`;
+    link.click();
+  };
 
   // 5. 핵심 요약 통계 계산
   const stats = React.useMemo(() => {
@@ -606,22 +635,51 @@ export function EmploymentStatusHubClient({
                 조건 조합 검색
               </Button>
 
-              {/* 조건 조합 활성화 시 배지 및 초기화 버튼 */}
+              {/* 조건 조합 활성화 시 심플 1줄 요약 바 */}
               {customRule && (
-                <div className="flex items-center gap-1.5 bg-purple-50 px-2.5 py-1 rounded-xl border border-purple-200 animate-in fade-in">
-                  <span className="text-[11px] font-bold text-purple-800">
-                    ✨ {customRule.presetName ? `"${customRule.presetName}"` : `${customRule.conditions.length}개 조건 조합`} 강조 중:
-                  </span>
-                  <span className="text-[11px] font-extrabold text-purple-900 bg-purple-100/80 px-1.5 py-0.5 rounded-md">
-                    {customMatchedCount ?? 0}명
-                  </span>
+                <div className="inline-flex flex-wrap items-center gap-1.5 bg-indigo-50/90 px-2.5 py-1 rounded-xl border border-indigo-200 animate-in fade-in">
                   <button
                     type="button"
-                    onClick={() => setCustomRule(null)}
-                    className="p-0.5 hover:bg-purple-200 rounded-full transition-colors text-purple-600 ml-0.5"
+                    onClick={() => setIsCustomModalOpen(true)}
+                    className="inline-flex items-center gap-1 text-[11px] font-extrabold text-indigo-800 hover:underline cursor-pointer"
+                    title="클릭하여 검색 조건 수정"
+                  >
+                    <span>일치 {customMatchedCount ?? 0}명</span>
+                  </button>
+                  <span className="text-indigo-200">|</span>
+                  <button
+                    type="button"
+                    onClick={() => setShowOnlyMatched((v) => !v)}
+                    className={cn(
+                      'px-2 py-0.5 rounded-lg text-[10.5px] font-bold border transition-colors cursor-pointer',
+                      showOnlyMatched
+                        ? 'bg-indigo-600 text-white border-indigo-600'
+                        : 'bg-white text-indigo-700 border-indigo-200 hover:bg-indigo-100/70'
+                    )}
+                  >
+                    {showOnlyMatched ? '매칭만 보기 ON' : '매칭만 보기'}
+                  </button>
+                  {(customMatchedCount ?? 0) > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleExportCustomMatchedCsv}
+                      className="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-lg text-[10.5px] font-bold bg-white text-slate-700 border border-slate-200 hover:bg-slate-50 cursor-pointer"
+                      title="일치하는 학생 명단을 엑셀(CSV)로 다운로드"
+                    >
+                      <Download className="h-3 w-3" />
+                      <span>엑셀</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCustomRule(null);
+                      setShowOnlyMatched(false);
+                    }}
+                    className="p-0.5 hover:bg-indigo-200 rounded-full transition-colors text-indigo-600 cursor-pointer"
                     title="조건 조합 해제"
                   >
-                    <X className="h-3 w-3" />
+                    <X className="h-3.5 w-3.5" />
                   </button>
                 </div>
               )}
@@ -736,7 +794,7 @@ export function EmploymentStatusHubClient({
         <CardContent className="p-3 sm:p-4">
           <div key={`${currentAY}-${grade}-${selectedMajor}-${selectedClass}-${selectedStatus}`} className="animate-in fade-in duration-200">
             <EmploymentStatusGrid
-              allData={filteredData}
+              allData={customRule && showOnlyMatched && customMatchedStudents ? customMatchedStudents : filteredData}
               userProfile={userProfile}
               teacherProfiles={teacherProfiles}
               baseYear={currentAY}

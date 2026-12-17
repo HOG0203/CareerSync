@@ -1,100 +1,194 @@
 'use client';
 
 import * as React from 'react';
-import { 
-  Dialog, 
-  DialogContent, 
-  DialogHeader, 
-  DialogTitle, 
-  DialogDescription, 
-  DialogFooter 
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogFooter,
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { 
-  Select, 
-  SelectContent, 
-  SelectItem, 
-  SelectTrigger, 
-  SelectValue 
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectLabel,
+  SelectTrigger,
+  SelectValue,
 } from '@/components/ui/select';
-import { 
-  Plus, 
-  Trash2, 
-  SlidersHorizontal, 
-  BookmarkPlus, 
-  Check, 
-  RotateCcw, 
-  Sparkles, 
-  Award, 
-  CalendarCheck, 
-  Briefcase, 
-  GraduationCap 
+import {
+  Plus,
+  Trash2,
+  SlidersHorizontal,
+  BookmarkPlus,
+  Check,
+  RotateCcw,
+  ChevronDown,
+  ChevronUp,
+  X,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { MainCategory, ConditionItem, CustomRule, PresetItem } from '@/types/custom-rule';
+import {
+  MainCategory,
+  ConditionOperator,
+  ConditionItem,
+  CustomRule,
+  PresetItem,
+} from '@/types/custom-rule';
 import { StudentEmploymentData } from '@/lib/data';
 import { evaluateCustomRuleMatch } from '@/lib/custom-rule-evaluator';
-import { Users } from 'lucide-react';
-export type { MainCategory, ConditionItem, CustomRule, PresetItem };
+export type { MainCategory, ConditionOperator, ConditionItem, CustomRule, PresetItem };
 
-const PRESET_STORAGE_KEY = 'careersync_combination_presets';
+const PRESET_STORAGE_KEY = 'careersync_combination_presets_v2';
 
 const DEFAULT_PRESETS: PresetItem[] = [
   {
-    id: 'preset_major_cert',
-    name: '기계/제어과 + 자격증 2개 이상',
+    id: 'preset_not_employed_hope',
+    name: '취업희망 중 미취업 (취업이 아닌 경우)',
     rule: {
       operator: 'AND',
       conditions: [
-        { id: 'c1', mainCategory: 'major', subType: 'select', value: '스마트기계과,스마트제어과' },
-        { id: 'c2', mainCategory: 'cert', subType: 'count', value: '2+' }
-      ]
-    }
+        { id: 'p1_1', mainCategory: 'aspiration', subType: 'select', operator: 'in', value: '취업' },
+        { id: 'p1_2', mainCategory: 'status', subType: 'main', operator: 'not_in', value: '취업,진학,제외인정자' },
+      ],
+    },
   },
   {
-    id: 'preset_1',
-    name: '선반기능사 + 완벽 개근 (미인정/질병 0건)',
+    id: 'preset_ready_for_job',
+    name: '자격증 1개+ & 미인정 0건 & 미취업',
     rule: {
       operator: 'AND',
       conditions: [
-        { id: 'c1', mainCategory: 'cert', subType: 'name', value: '컴퓨터응용선반기능사' },
-        { id: 'c2', mainCategory: 'attendance', subType: 'perfect', value: '0' }
-      ]
-    }
+        { id: 'p2_1', mainCategory: 'cert_count', subType: 'count', operator: 'gte', value: '1' },
+        { id: 'p2_2', mainCategory: 'attendance', subType: 'unexcused', operator: 'eq', value: '0' },
+        { id: 'p2_3', mainCategory: 'status', subType: 'main', operator: 'not_in', value: '취업,진학,제외인정자' },
+      ],
+    },
   },
   {
-    id: 'preset_2',
-    name: '미취업 + 자격증 0개 (상담 대상)',
+    id: 'preset_no_final_course',
+    name: '최종진로코스 미지정(공백) 학생',
     rule: {
       operator: 'AND',
       conditions: [
-        { id: 'c1', mainCategory: 'status', subType: 'main', value: '미취업' },
-        { id: 'c2', mainCategory: 'cert', subType: 'count', value: '0' }
-      ]
-    }
+        { id: 'p3_1', mainCategory: 'current_course', subType: 'select', operator: 'is_empty', value: '' },
+      ],
+    },
   },
   {
-    id: 'preset_3',
-    name: '자격증 2개+ & 미인정 0건 & 질병 3건 이하',
+    id: 'preset_returned',
+    name: '현장실습 복교 이력 또는 퇴사/포기',
     rule: {
-      operator: 'AND',
+      operator: 'OR',
       conditions: [
-        { id: 'c1', mainCategory: 'cert', subType: 'count', value: '2+' },
-        { id: 'c2', mainCategory: 'attendance', subType: 'unexcused', value: '0' },
-        { id: 'c3', mainCategory: 'attendance', subType: 'disease', value: 'le_3' }
-      ]
-    }
-  }
+        { id: 'p4_1', mainCategory: 'training', subType: 'training', operator: 'in', value: 'has_return' },
+        { id: 'p4_2', mainCategory: 'status', subType: 'main', operator: 'in', value: '퇴사/포기' },
+      ],
+    },
+  },
 ];
 
-const DEFAULT_MAJORS = ['스마트기계과', '스마트제어과', '스마트전기과', '스마트전자과', '소프트웨어과', '스마트화공과', '공간시스템과', '도시공간개발과', '바이오화학과'];
+const DEFAULT_MAJORS = [
+  '자동화기계과',
+  '친환경자동차과',
+  '건설과',
+  '스마트공간건축과',
+  '스마트공간과',
+  '스마트전기과',
+  '바이오화학과',
+  '스마트융합섬유과',
+];
 
 const DEFAULT_COURSES = [
-  '청솔반', '취업맞춤반', '중견기업반', '반도체아카데미반', '혁신인재반',
-  '부사관반', '일학습병행', '계약학과', '도제반', '아우스빌둥',
-  '일반취업', '기술사관', '군특성화', '운동부', '기능생', '진학', '입대', '기타'
+  '청솔반',
+  '취업맞춤반',
+  '중견기업반',
+  '반도체아카데미반',
+  '혁신인재반',
+  '부사관반',
+  '일학습병행',
+  '계약학과',
+  '도제반',
+  '일반취업',
+  '진학',
+  '입대',
+  '기타',
 ];
+
+const STATUS_OPTIONS = ['취업', '채용진행중', '현장실습중', '도제OJT', '미취업', '제외인정자', '퇴사/포기'];
+const ASPIRATION_OPTIONS = ['취업', '진학', '제외인정자', '기타', '미정'];
+const COMPANY_TYPE_OPTIONS = ['대기업', '공기업', '공무원', '중견기업', '강소기업', '기타'];
+const MILITARY_OPTIONS = ['산업기능요원', '부사관', '일반입대', '면제/해당없음', '미정'];
+const TRAINING_OPTIONS = [
+  { value: 'has_training', label: '현장실습 경험 있음' },
+  { value: 'no_training', label: '현장실습 경험 없음' },
+  { value: 'has_hired', label: '채용전환 완료' },
+  { value: 'has_return', label: '복교 이력 있음' },
+];
+
+type CategoryKind = 'select' | 'text' | 'numeric' | 'cert' | 'training' | 'attendance';
+
+const CATEGORY_META: Record<MainCategory, { label: string; kind: CategoryKind; defaultOp: ConditionOperator; defaultVal: string }> = {
+  major: { label: '학과', kind: 'select', defaultOp: 'in', defaultVal: '' },
+  class_info: { label: '학반', kind: 'select', defaultOp: 'in', defaultVal: '' },
+  course: { label: '희망진로코스', kind: 'select', defaultOp: 'in', defaultVal: '' },
+  current_course: { label: '최종진로코스', kind: 'select', defaultOp: 'in', defaultVal: '' },
+  aspiration: { label: '진로희망', kind: 'select', defaultOp: 'in', defaultVal: '' },
+  status: { label: '취업상태', kind: 'select', defaultOp: 'not_in', defaultVal: '취업' },
+  company: { label: '회사명', kind: 'text', defaultOp: 'contains', defaultVal: '' },
+  company_type: { label: '기업유형', kind: 'select', defaultOp: 'in', defaultVal: '' },
+  training: { label: '현장실습·복교', kind: 'training', defaultOp: 'in', defaultVal: 'has_training' },
+  cert: { label: '보유 자격증', kind: 'cert', defaultOp: 'any', defaultVal: '' },
+  cert_count: { label: '자격증 개수', kind: 'numeric', defaultOp: 'gte', defaultVal: '1' },
+  rank: { label: '내신 석차(%)', kind: 'numeric', defaultOp: 'lte', defaultVal: '30' },
+  attendance: { label: '출결(개근·결석)', kind: 'attendance', defaultOp: 'lte', defaultVal: '0' },
+  military: { label: '병역희망', kind: 'select', defaultOp: 'in', defaultVal: '' },
+  region: { label: '희망지역', kind: 'text', defaultOp: 'contains', defaultVal: '' },
+  middle_school: { label: '출신중학교', kind: 'text', defaultOp: 'contains', defaultVal: '' },
+  remarks: { label: '비고·메모', kind: 'text', defaultOp: 'is_not_empty', defaultVal: '' },
+};
+
+const OPERATORS_BY_KIND: Record<CategoryKind, { value: ConditionOperator; label: string }[]> = {
+  select: [
+    { value: 'in', label: '포함' },
+    { value: 'not_in', label: '아님(제외)' },
+    { value: 'is_empty', label: '비어있음' },
+    { value: 'is_not_empty', label: '입력됨' },
+  ],
+  text: [
+    { value: 'contains', label: '포함' },
+    { value: 'not_contains', label: '미포함' },
+    { value: 'is_empty', label: '비어있음' },
+    { value: 'is_not_empty', label: '입력됨' },
+  ],
+  numeric: [
+    { value: 'gte', label: '이상 (≥)' },
+    { value: 'lte', label: '이하 (≤)' },
+    { value: 'gt', label: '초과 (>)' },
+    { value: 'lt', label: '미만 (<)' },
+    { value: 'eq', label: '같음 (=)' },
+    { value: 'between', label: '범위 (~)' },
+  ],
+  cert: [
+    { value: 'any', label: '하나라도 보유' },
+    { value: 'all', label: '모두 보유' },
+    { value: 'none', label: '모두 미보유' },
+    { value: 'is_empty', label: '자격증 없음(0개)' },
+  ],
+  training: [
+    { value: 'in', label: '해당함' },
+    { value: 'not_in', label: '아님(제외)' },
+  ],
+  attendance: [
+    { value: 'lte', label: '이하 (≤)' },
+    { value: 'gte', label: '이상 (≥)' },
+    { value: 'eq', label: '같음 (=)' },
+    { value: 'between', label: '범위 (~)' },
+  ],
+};
 
 interface CustomCombinationModalProps {
   isOpen: boolean;
@@ -117,178 +211,207 @@ export function CustomCombinationModal({
   allMajors = [],
   allCourses = [],
   allStudents = [],
-  rankingMap = {}
+  rankingMap = {},
 }: CustomCombinationModalProps) {
   const [operator, setOperator] = React.useState<'AND' | 'OR'>('AND');
   const [conditions, setConditions] = React.useState<ConditionItem[]>([]);
   const [presets, setPresets] = React.useState<PresetItem[]>([]);
+  const [selectedPresetId, setSelectedPresetId] = React.useState<string>('');
   const [newPresetName, setNewPresetName] = React.useState('');
   const [isSavingPreset, setIsSavingPreset] = React.useState(false);
-  const [directInputMap, setDirectInputMap] = React.useState<Record<string, boolean>>({});
+  const [openPickerId, setOpenPickerId] = React.useState<string | null>(null);
+  const [certSearch, setCertSearch] = React.useState('');
+  const [showPreviewList, setShowPreviewList] = React.useState(false);
 
-  // 실시간 조건 매칭 학생 수 계산
-  const previewMatchedCount = React.useMemo(() => {
-    if (!isOpen || allStudents.length === 0) return null;
-    const validConditions = conditions.filter(c => c.value && c.value.trim() !== '');
-    if (validConditions.length === 0) return null;
+  const effectiveMajors = React.useMemo(
+    () => (allMajors.length > 0 ? allMajors : DEFAULT_MAJORS),
+    [allMajors]
+  );
+  const effectiveCourses = React.useMemo(
+    () => (allCourses.length > 0 ? allCourses : DEFAULT_COURSES),
+    [allCourses]
+  );
+  const effectiveClasses = React.useMemo(() => {
+    const set = new Set<string>();
+    allStudents.forEach((s) => {
+      if (s.class_info) set.add(String(s.class_info).trim());
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'ko'));
+  }, [allStudents]);
+
+  const effectiveMilitaries = React.useMemo(() => {
+    const set = new Set<string>(MILITARY_OPTIONS);
+    allStudents.forEach((s: any) => {
+      if (s.military_status) set.add(String(s.military_status).trim());
+    });
+    return Array.from(set);
+  }, [allStudents]);
+
+  const validConditions = React.useMemo(
+    () =>
+      conditions.filter((c) => {
+        const op = c.operator || 'in';
+        if (op === 'is_empty' || op === 'is_not_empty') return true;
+        if (c.mainCategory === 'attendance' && c.subType === 'perfect') return true;
+        return Boolean(c.value && String(c.value).trim() !== '');
+      }),
+    [conditions]
+  );
+
+  const previewMatchedStudents = React.useMemo(() => {
+    if (!isOpen || allStudents.length === 0 || validConditions.length === 0) return [];
     const tempRule: CustomRule = { operator, conditions: validConditions };
-    return allStudents.filter(student => {
-      const summary = rankingMap[student.id];
-      return evaluateCustomRuleMatch(student, tempRule, summary);
-    }).length;
-  }, [isOpen, allStudents, rankingMap, operator, conditions]);
+    return allStudents.filter((student) =>
+      evaluateCustomRuleMatch(student, tempRule, rankingMap[student.id])
+    );
+  }, [isOpen, allStudents, rankingMap, operator, validConditions]);
 
-  const effectiveMajors = React.useMemo(() => {
-    if (allMajors && allMajors.length > 0) return allMajors;
-    return DEFAULT_MAJORS;
-  }, [allMajors]);
-
-  const effectiveCourses = React.useMemo(() => {
-    if (allCourses && allCourses.length > 0) return allCourses;
-    return DEFAULT_COURSES;
-  }, [allCourses]);
-
-  // 모달 열릴 때 기존 상태 또는 기본 상태 로드
   React.useEffect(() => {
-    if (isOpen) {
-      const initDirectMap: Record<string, boolean> = {};
-      if (currentRule && currentRule.conditions.length > 0) {
-        setOperator(currentRule.operator);
-        setConditions(currentRule.conditions);
-        currentRule.conditions.forEach(c => {
-          if (c.mainCategory === 'cert' && c.subType === 'name') {
-            initDirectMap[c.id] = true;
-          }
-        });
-      } else {
-        // 최초 진입 시 빈 상태로 시작하여 사용자가 원하는 조건만 명시적으로 추가하도록 유도
-        const id1 = `c_${Date.now()}_1`;
-        setOperator('AND');
-        setConditions([
-          { id: id1, mainCategory: 'course', subType: 'select', value: '' }
-        ]);
-      }
-      setDirectInputMap(initDirectMap);
+    if (!isOpen) return;
+    setOpenPickerId(null);
+    setShowPreviewList(false);
+    setSelectedPresetId(currentRule?.presetName ? '' : '');
 
-      // 로컬 스토리지에서 프리셋 가져오기
-      try {
-        const stored = localStorage.getItem(PRESET_STORAGE_KEY);
-        if (stored) {
-          setPresets(JSON.parse(stored));
-        } else {
-          setPresets(DEFAULT_PRESETS);
-          localStorage.setItem(PRESET_STORAGE_KEY, JSON.stringify(DEFAULT_PRESETS));
-        }
-      } catch (e) {
+    if (currentRule && currentRule.conditions.length > 0) {
+      setOperator(currentRule.operator);
+      setConditions(currentRule.conditions);
+    } else {
+      setOperator('AND');
+      setConditions([
+        {
+          id: `c_${Date.now()}_1`,
+          mainCategory: 'status',
+          subType: 'main',
+          operator: 'not_in',
+          value: '취업',
+        },
+      ]);
+    }
+
+    try {
+      const stored = localStorage.getItem(PRESET_STORAGE_KEY);
+      if (stored) {
+        setPresets(JSON.parse(stored));
+      } else {
         setPresets(DEFAULT_PRESETS);
+        localStorage.setItem(PRESET_STORAGE_KEY, JSON.stringify(DEFAULT_PRESETS));
       }
+    } catch {
+      setPresets(DEFAULT_PRESETS);
     }
   }, [isOpen, currentRule]);
 
-  // 조건 행 추가
   const handleAddCondition = () => {
-    const newId = `c_${Date.now()}_${Math.random().toString(36).substring(2, 5)}`;
-    const newCond: ConditionItem = {
-      id: newId,
-      mainCategory: 'course',
-      subType: 'select',
-      value: ''
-    };
-    setConditions([...conditions, newCond]);
+    setConditions((prev) => [
+      ...prev,
+      {
+        id: `c_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        mainCategory: 'cert_count',
+        subType: 'count',
+        operator: 'gte',
+        value: '1',
+      },
+    ]);
   };
 
-  // 조건 행 삭제
   const handleRemoveCondition = (id: string) => {
-    setConditions(conditions.filter(c => c.id !== id));
+    setConditions((prev) => prev.filter((c) => c.id !== id));
+    if (openPickerId === id) setOpenPickerId(null);
   };
 
-  // 대분류 변경 시
-  const handleMainCategoryChange = (id: string, mainCat: MainCategory) => {
-    setConditions(conditions.map(c => {
-      if (c.id === id) {
-        if (mainCat === 'major') {
-          return { ...c, mainCategory: mainCat, subType: 'select', value: '' };
-        } else if (mainCat === 'course') {
-          return { ...c, mainCategory: mainCat, subType: 'select', value: '' };
-        } else if (mainCat === 'current_course') {
-          return { ...c, mainCategory: mainCat, subType: 'select', value: '' };
-        } else if (mainCat === 'cert') {
-          setDirectInputMap(prev => ({ ...prev, [id]: true }));
-          return { ...c, mainCategory: mainCat, subType: 'name', value: '' };
-        } else if (mainCat === 'attendance') {
-          return { ...c, mainCategory: mainCat, subType: 'perfect', value: '0' };
-        } else if (mainCat === 'status') {
-          return { ...c, mainCategory: mainCat, subType: 'main', value: '미취업' };
-        } else if (mainCat === 'rank') {
-          return { ...c, mainCategory: mainCat, subType: 'main', value: 'top30' };
-        }
-      }
-      return c;
-    }));
+  const handleCategoryChange = (id: string, nextCat: MainCategory) => {
+    const meta = CATEGORY_META[nextCat];
+    setConditions((prev) =>
+      prev.map((c) =>
+        c.id === id
+          ? {
+              ...c,
+              mainCategory: nextCat,
+              subType: nextCat === 'attendance' ? 'unexcused' : nextCat === 'cert_count' ? 'count' : nextCat,
+              operator: meta.defaultOp,
+              value: meta.defaultVal,
+              valueTo: '',
+            }
+          : c
+      )
+    );
+    setOpenPickerId(null);
   };
 
-  // 소분류 변경 시
-  const handleSubTypeChange = (id: string, subType: string) => {
-    setConditions(conditions.map(c => {
-      if (c.id === id) {
-        let defaultValue = '0';
-        if (c.mainCategory === 'cert') {
-          if (subType === 'name') {
-            setDirectInputMap(prev => ({ ...prev, [id]: true }));
-            defaultValue = '';
-          } else {
-            defaultValue = '1+';
-          }
-        } else if (c.mainCategory === 'attendance') {
-          defaultValue = '0';
-        }
-        return { ...c, subType, value: defaultValue };
-      }
-      return c;
-    }));
+  const handleUpdateCondition = (id: string, patch: Partial<ConditionItem>) => {
+    setConditions((prev) => prev.map((c) => (c.id === id ? { ...c, ...patch } : c)));
   };
 
-  // 조건 값 변경 시
-  const handleValueChange = (id: string, value: string) => {
-    setConditions(conditions.map(c => c.id === id ? { ...c, value } : c));
+  const handleToggleMultiValue = (id: string, itemVal: string) => {
+    setConditions((prev) =>
+      prev.map((c) => {
+        if (c.id !== id) return c;
+        const arr = (c.value || '')
+          .split(',')
+          .map((v) => v.trim())
+          .filter(Boolean);
+        const exists = arr.includes(itemVal);
+        const next = exists ? arr.filter((v) => v !== itemVal) : [...arr, itemVal];
+        return { ...c, value: next.join(',') };
+      })
+    );
   };
 
-  // 프리셋 로드
-  const handleLoadPreset = (preset: PresetItem) => {
-    setOperator(preset.rule.operator);
-    setConditions(preset.rule.conditions.map((c, i) => ({ ...c, id: `c_preset_${i}_${Date.now()}` })));
+  const handleSelectPreset = (presetId: string) => {
+    setSelectedPresetId(presetId);
+    const p = presets.find((item) => item.id === presetId);
+    if (!p) return;
+    setOperator(p.rule.operator);
+    setConditions(
+      p.rule.conditions.map((c, idx) => ({
+        ...c,
+        id: `c_${Date.now()}_${idx}`,
+      }))
+    );
+    setOpenPickerId(null);
   };
 
-  // 프리셋 저장
   const handleSavePreset = () => {
-    if (!newPresetName.trim()) return;
+    const name = newPresetName.trim();
+    if (!name || validConditions.length === 0) return;
     const newPreset: PresetItem = {
       id: `preset_${Date.now()}`,
-      name: newPresetName.trim(),
-      rule: { operator, conditions }
+      name,
+      rule: { operator, conditions: validConditions, presetName: name },
     };
-    const updated = [newPreset, ...presets];
-    setPresets(updated);
+    const next = [newPreset, ...presets];
+    setPresets(next);
+    setSelectedPresetId(newPreset.id);
     try {
-      localStorage.setItem(PRESET_STORAGE_KEY, JSON.stringify(updated));
-    } catch (e) {}
+      localStorage.setItem(PRESET_STORAGE_KEY, JSON.stringify(next));
+    } catch {}
     setNewPresetName('');
     setIsSavingPreset(false);
   };
 
-  // 프리셋 삭제
-  const handleDeletePreset = (id: string, e: React.MouseEvent) => {
-    e.stopPropagation();
-    const updated = presets.filter(p => p.id !== id);
-    setPresets(updated);
+  const handleDeleteSelectedPreset = () => {
+    if (!selectedPresetId) return;
+    const next = presets.filter((p) => p.id !== selectedPresetId);
+    setPresets(next);
+    setSelectedPresetId('');
     try {
-      localStorage.setItem(PRESET_STORAGE_KEY, JSON.stringify(updated));
-    } catch (e) {}
+      localStorage.setItem(PRESET_STORAGE_KEY, JSON.stringify(next));
+    } catch {}
   };
 
-  // 최종 하이라이트 적용
+  const getSelectOptionsForCategory = (cat: MainCategory): string[] => {
+    if (cat === 'major') return effectiveMajors;
+    if (cat === 'class_info') return effectiveClasses;
+    if (cat === 'course' || cat === 'current_course') return effectiveCourses;
+    if (cat === 'aspiration') return ASPIRATION_OPTIONS;
+    if (cat === 'status') return STATUS_OPTIONS;
+    if (cat === 'company_type') return COMPANY_TYPE_OPTIONS;
+    if (cat === 'military') return effectiveMilitaries;
+    if (cat === 'cert') return allCertificates;
+    return [];
+  };
+
   const handleApply = () => {
-    const validConditions = conditions.filter(c => c.value && c.value.trim() !== '');
     if (validConditions.length === 0) {
       onApply(null);
     } else {
@@ -297,512 +420,436 @@ export function CustomCombinationModal({
     onClose();
   };
 
-  // 초기화
   const handleReset = () => {
     onApply(null);
     onClose();
   };
 
   return (
-    <Dialog open={isOpen} onOpenChange={onClose}>
-      <DialogContent 
-        onOpenAutoFocus={(e) => e.preventDefault()}
-        className="max-w-2xl rounded-3xl p-0 border-none shadow-2xl overflow-hidden flex flex-col max-h-[90vh]"
-      >
-        {/* 시스템 표준 화이트 테마 헤더 */}
-        <DialogHeader className="p-4 sm:p-6 bg-white border-b border-slate-100 shrink-0">
-          <div className="flex items-center justify-between mr-6 sm:mr-8">
-            <div className="flex items-center gap-3 sm:gap-4">
-              <div className="h-10 w-10 sm:h-12 sm:w-12 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center shrink-0 border border-blue-100 shadow-sm">
-                <SlidersHorizontal className="h-5 w-5 sm:h-6 sm:w-6" />
-              </div>
-              <div className="flex flex-col text-left min-w-0">
-                <DialogTitle className="text-base sm:text-xl font-extrabold flex items-center gap-2 text-slate-900 truncate">
-                  자유 커스텀 검색 하이라이트 빌더
-                </DialogTitle>
-                <DialogDescription className="text-slate-500 text-[11px] sm:text-xs font-bold uppercase tracking-wide mt-0.5 truncate">
-                  대분류(학과, 희망진로코스, 자격증, 출결, 취업, 성적) 선택 후 세부 항목을 자유롭게 조립하여 하이라이트합니다.
-                </DialogDescription>
-              </div>
-            </div>
-          </div>
-        </DialogHeader>
-
-        <div className="p-6 overflow-y-auto space-y-6 bg-slate-50/50 flex-1">
-          {/* 마이 프리셋 (나만의 조합) 불러오기 영역 */}
-          <div className="space-y-2.5">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-extrabold text-slate-800 flex items-center gap-1.5">
-                <BookmarkPlus className="h-4 w-4 text-indigo-600" />
-                마이 프리셋 (자주 쓰는 조합)
-              </span>
-              <button 
-                type="button"
-                onClick={() => setIsSavingPreset(!isSavingPreset)}
-                className="text-[11.5px] font-bold text-indigo-600 hover:text-indigo-800 transition-colors"
-              >
-                {isSavingPreset ? '취소' : '+ 현재 조합 프리셋으로 저장'}
-              </button>
-            </div>
-
-            {/* 프리셋 저장 입력창 */}
-            {isSavingPreset && (
-              <div className="flex gap-2 p-2.5 bg-indigo-50/60 rounded-xl border border-indigo-100">
-                <Input
-                  placeholder="프리셋 이름 (예: 선반기능사 + 개근)"
-                  value={newPresetName}
-                  onChange={e => setNewPresetName(e.target.value)}
-                  className="h-8 text-xs bg-white border-indigo-200"
-                />
-                <Button size="sm" onClick={handleSavePreset} className="h-8 text-xs font-bold bg-indigo-600 hover:bg-indigo-700 shrink-0">
-                  저장
-                </Button>
-              </div>
-            )}
-
-            <div className="flex flex-wrap gap-1.5">
-              {presets.map(p => (
-                <div
-                  key={p.id}
-                  onClick={() => handleLoadPreset(p)}
-                  className="group flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-indigo-50 hover:border-indigo-300 cursor-pointer transition-all text-xs font-medium text-slate-700 hover:text-indigo-900"
-                >
-                  <Sparkles className="h-3 w-3 text-indigo-500 shrink-0" />
-                  <span>{p.name}</span>
-                  <button
-                    onClick={e => handleDeletePreset(p.id, e)}
-                    className="opacity-0 group-hover:opacity-100 text-slate-400 hover:text-rose-600 transition-opacity ml-1"
-                  >
-                    <Trash2 className="h-3 w-3" />
-                  </button>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          <hr className="border-slate-100" />
-
-          {/* 조합 연산자 선택 (AND / OR) */}
-          <div className="flex items-center justify-between bg-slate-50 p-3 rounded-xl border border-slate-200">
-            <span className="text-xs font-bold text-slate-700">조건 간 결합 방식</span>
-            <div className="flex items-center gap-1 bg-white p-1 rounded-lg border border-slate-200">
+    <Dialog open={isOpen} onOpenChange={(open) => !open && onClose()}>
+      <DialogContent className="w-[95vw] sm:max-w-[680px] max-h-[88vh] p-0 flex flex-col overflow-hidden rounded-2xl bg-white border border-slate-200 shadow-2xl">
+        <DialogHeader className="px-5 py-3.5 border-b border-slate-100 bg-slate-50/70 shrink-0">
+          <div className="flex items-center justify-between gap-2 pr-6">
+            <DialogTitle className="text-base font-extrabold text-slate-900 flex items-center gap-2">
+              <SlidersHorizontal className="h-4 w-4 text-indigo-600" />
+              조건 조합 검색
+            </DialogTitle>
+            <div className="inline-flex rounded-lg border border-slate-200 bg-white p-0.5 text-[11px] font-bold">
               <button
                 type="button"
                 onClick={() => setOperator('AND')}
                 className={cn(
-                  "px-3 py-1 text-xs font-bold rounded-md transition-all",
-                  operator === 'AND' ? "bg-blue-600 text-white shadow-sm" : "text-slate-500 hover:text-slate-900"
+                  'px-2.5 py-1 rounded-md transition-colors cursor-pointer',
+                  operator === 'AND' ? 'bg-indigo-600 text-white' : 'text-slate-600 hover:bg-slate-50'
                 )}
               >
-                AND (모두 만족)
+                모두 만족 (AND)
               </button>
               <button
                 type="button"
                 onClick={() => setOperator('OR')}
                 className={cn(
-                  "px-3 py-1 text-xs font-bold rounded-md transition-all",
-                  operator === 'OR' ? "bg-blue-600 text-white shadow-sm" : "text-slate-500 hover:text-slate-900"
+                  'px-2.5 py-1 rounded-md transition-colors cursor-pointer',
+                  operator === 'OR' ? 'bg-indigo-600 text-white' : 'text-slate-600 hover:bg-slate-50'
                 )}
               >
-                OR (하나라도 만족)
+                하나라도 (OR)
               </button>
             </div>
           </div>
+        </DialogHeader>
 
-          {/* 동적 조건 목록 */}
-          <div className="space-y-3">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-slate-700">설정된 조건 목록 ({conditions.length}개)</span>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={handleAddCondition}
-                className="h-7 text-xs font-bold border-blue-200 text-blue-600 hover:bg-blue-50"
-              >
-                <Plus className="h-3.5 w-3.5 mr-1" /> 조건 추가
-              </Button>
-            </div>
+        {/* 상단 바: 프리셋 1줄 */}
+        <div className="px-5 py-2.5 border-b border-slate-100 bg-white flex flex-wrap items-center gap-2 shrink-0">
+          <Select value={selectedPresetId} onValueChange={handleSelectPreset}>
+            <SelectTrigger className="h-8 flex-1 min-w-[200px] text-xs font-bold rounded-lg border-slate-200 bg-slate-50/60">
+              <SelectValue placeholder="자주 쓰는 조건(프리셋) 불러오기..." />
+            </SelectTrigger>
+            <SelectContent className="rounded-xl">
+              {presets.map((p) => (
+                <SelectItem key={p.id} value={p.id} className="text-xs font-medium">
+                  {p.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
 
-            {conditions.length === 0 ? (
-              <div className="text-center py-8 text-xs text-slate-400 italic bg-slate-50 rounded-xl border border-dashed border-slate-200">
-                조건이 없습니다. [조건 추가] 버튼을 눌러 나만의 조합을 만드세요.
-              </div>
-            ) : (
-              <div className="space-y-2.5">
-                {conditions.map((cond, index) => (
-                  <div key={cond.id} className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 p-3 bg-slate-50/90 rounded-xl border border-slate-200">
-                    <span className="text-[11px] font-bold text-slate-400 w-5 shrink-0 text-left sm:text-center self-center">#{index + 1}</span>
-
-                    {/* 1차 대분류 선택 */}
-                    <Select
-                      value={cond.mainCategory}
-                      onValueChange={val => handleMainCategoryChange(cond.id, val as MainCategory)}
-                    >
-                      <SelectTrigger className="w-full sm:w-[155px] h-9 text-xs font-bold bg-white border-slate-200">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="major" className="text-xs font-bold">🏫 학과 (다중선택)</SelectItem>
-                        <SelectItem value="course" className="text-xs font-bold">🎯 희망진로코스</SelectItem>
-                        <SelectItem value="current_course" className="text-xs font-bold">📍 현재진로코스</SelectItem>
-                        <SelectItem value="cert" className="text-xs font-bold">📜 자격증</SelectItem>
-                        <SelectItem value="attendance" className="text-xs font-bold">⏰ 출결</SelectItem>
-                        <SelectItem value="status" className="text-xs font-bold">💼 취업/진로</SelectItem>
-                        <SelectItem value="rank" className="text-xs font-bold">📊 성적/석차</SelectItem>
-                      </SelectContent>
-                    </Select>
-
-                    {/* 2차 세부유형 선택 (자격증, 출결 시에만 표시) */}
-                    {cond.mainCategory === 'cert' && (
-                      <Select
-                        value={cond.subType}
-                        onValueChange={val => handleSubTypeChange(cond.id, val)}
-                      >
-                        <SelectTrigger className="w-full sm:w-[130px] h-9 text-xs font-bold bg-white border-slate-200">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="name" className="text-xs">특정 자격증 명칭</SelectItem>
-                          <SelectItem value="count" className="text-xs">자격증 총 개수</SelectItem>
-                        </SelectContent>
-                      </Select>
-                    )}
-
-                    {cond.mainCategory === 'attendance' && (
-                      <Select
-                        value={cond.subType}
-                        onValueChange={val => handleSubTypeChange(cond.id, val)}
-                      >
-                        <SelectTrigger className="w-full sm:w-[155px] h-9 text-xs font-bold bg-white border-slate-200">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="perfect" className="text-xs">✨ 완벽 개근 (0건)</SelectItem>
-                          <SelectItem value="unexcused" className="text-xs">🚨 미인정(무단) 건수</SelectItem>
-                          <SelectItem value="disease" className="text-xs">🤒 질병 건수</SelectItem>
-                        </SelectContent>
-                      </Select>
-                    )}
-
-                    {/* 3차 세부 값 선택/입력 */}
-                    <div className="flex-1 min-w-0">
-                      {/* 학과 다중 선택 (넓고 시원한 칩 영역) */}
-                      {cond.mainCategory === 'major' && (
-                        <div className="flex flex-col gap-1.5 w-full">
-                          <div className="flex flex-wrap items-center gap-1.5 p-2 bg-white rounded-xl border border-slate-200 shadow-sm">
-                            {effectiveMajors.map(m => {
-                              const selectedList = cond.value ? cond.value.split(',').map(s => s.trim()).filter(Boolean) : [];
-                              const isSelected = selectedList.includes(m);
-                              return (
-                                <button
-                                  key={m}
-                                  type="button"
-                                  onClick={() => {
-                                    let nextList = [...selectedList];
-                                    if (isSelected) {
-                                      nextList = nextList.filter(item => item !== m);
-                                    } else {
-                                      nextList.push(m);
-                                    }
-                                    handleValueChange(cond.id, nextList.join(','));
-                                  }}
-                                  className={cn(
-                                    "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition-all border shadow-2xs",
-                                    isSelected 
-                                      ? "bg-indigo-600 text-white border-indigo-600 shadow-sm ring-1 ring-indigo-300" 
-                                      : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-indigo-50 hover:text-indigo-900 hover:border-indigo-200"
-                                  )}
-                                >
-                                  {isSelected ? <Check className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5 text-slate-400" />}
-                                  <span>{m}</span>
-                                </button>
-                              );
-                            })}
-                            {/* 전체 선택 / 전체 해제 */}
-                            <div className="flex items-center gap-1.5 ml-auto text-xs pl-2 shrink-0">
-                              <button
-                                type="button"
-                                onClick={() => handleValueChange(cond.id, effectiveMajors.join(','))}
-                                className="text-indigo-600 hover:text-indigo-800 font-extrabold px-2 py-1 rounded hover:bg-indigo-50 transition-colors"
-                              >
-                                전체선택
-                              </button>
-                              <span className="text-slate-300">|</span>
-                              <button
-                                type="button"
-                                onClick={() => handleValueChange(cond.id, '')}
-                                className="text-slate-400 hover:text-slate-600 font-extrabold px-2 py-1 rounded hover:bg-slate-100 transition-colors"
-                              >
-                                선택해제
-                              </button>
-                            </div>
-                          </div>
-                          {cond.value ? (
-                            <p className="text-[11px] text-indigo-600 font-bold flex items-center gap-1 pl-1">
-                              <Check className="h-3.5 w-3.5 text-indigo-600" />
-                              <span>{cond.value.split(',').filter(Boolean).length}개 학과 선택됨:</span>
-                              <span className="text-slate-600 font-medium">({cond.value.split(',').filter(Boolean).join(', ')})</span>
-                            </p>
-                          ) : (
-                            <p className="text-[11px] text-amber-600 font-medium pl-1">
-                              ⚠️ 검색할 학과를 클릭하여 1개 이상 선택해주세요.
-                            </p>
-                          )}
-                        </div>
-                      )}
-
-                      {/* 희망진로코스 단일 드롭다운 선택 */}
-                      {cond.mainCategory === 'course' && (
-                        <div className="flex items-center gap-2">
-                          <Select
-                            value={cond.value || ''}
-                            onValueChange={val => handleValueChange(cond.id, val)}
-                          >
-                            <SelectTrigger className="w-full sm:w-[240px] h-9 text-xs font-bold bg-white border-slate-200">
-                              <SelectValue placeholder="희망진로코스 선택 (단일)" />
-                            </SelectTrigger>
-                            <SelectContent className="max-h-[260px]">
-                              {effectiveCourses.map(course => (
-                                <SelectItem key={course} value={course} className="text-xs font-bold">
-                                  {course}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                          {cond.value && (
-                            <button
-                              type="button"
-                              onClick={() => handleValueChange(cond.id, '')}
-                              className="text-[11px] text-slate-400 hover:text-slate-600 font-bold px-2 py-1 rounded hover:bg-slate-100"
-                            >
-                              선택취소
-                            </button>
-                          )}
-                        </div>
-                      )}
-
-                      {/* 현재진로코스 단일 드롭다운 선택 */}
-                      {cond.mainCategory === 'current_course' && (
-                        <div className="flex items-center gap-2">
-                          <Select
-                            value={cond.value || ''}
-                            onValueChange={val => handleValueChange(cond.id, val)}
-                          >
-                            <SelectTrigger className="w-full sm:w-[240px] h-9 text-xs font-bold bg-white border-slate-200">
-                              <SelectValue placeholder="현재진로코스 선택 (단일)" />
-                            </SelectTrigger>
-                            <SelectContent className="max-h-[260px]">
-                              {effectiveCourses.map(course => (
-                                <SelectItem key={course} value={course} className="text-xs font-bold">
-                                  {course}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                          {cond.value && (
-                            <button
-                              type="button"
-                              onClick={() => handleValueChange(cond.id, '')}
-                              className="text-[11px] text-slate-400 hover:text-slate-600 font-bold px-2 py-1 rounded hover:bg-slate-100"
-                            >
-                              선택취소
-                            </button>
-                          )}
-                        </div>
-                      )}
-
-                      {/* 자격증 명칭 (기본값: 직접입력 창, 버튼 클릭 시 등록 자격증 목록 선택) */}
-                      {cond.mainCategory === 'cert' && cond.subType === 'name' && (
-                        <div className="w-full">
-                          {directInputMap[cond.id] !== false ? (
-                            <div className="flex items-center gap-1.5 w-full">
-                              <Input
-                                placeholder="자격증 명칭 직접 입력..."
-                                value={cond.value}
-                                onChange={e => handleValueChange(cond.id, e.target.value)}
-                                className="h-9 text-xs font-bold bg-white border-blue-400 focus-visible:ring-blue-400 flex-1 min-w-0"
-                                autoFocus
-                              />
-                              <Button
-                                type="button"
-                                variant="outline"
-                                size="sm"
-                                onClick={() => {
-                                  setDirectInputMap({ ...directInputMap, [cond.id]: false });
-                                  handleValueChange(cond.id, '');
-                                }}
-                                className="h-9 px-2 text-xs font-bold text-slate-600 hover:bg-slate-100 shrink-0"
-                              >
-                                <RotateCcw className="h-3.5 w-3.5 mr-1" /> 목록
-                              </Button>
-                            </div>
-                          ) : (
-                            <Select
-                              value={allCertificates.includes(cond.value) ? cond.value : ''}
-                              onValueChange={val => {
-                                if (val === '__custom__') {
-                                  setDirectInputMap({ ...directInputMap, [cond.id]: true });
-                                  handleValueChange(cond.id, '');
-                                } else {
-                                  handleValueChange(cond.id, val);
-                                }
-                              }}
-                            >
-                              <SelectTrigger className="w-full h-9 text-xs font-bold bg-white border-slate-200">
-                                <SelectValue placeholder="자격증 선택..." />
-                              </SelectTrigger>
-                              <SelectContent className="max-h-[220px]">
-                                <SelectItem value="__custom__" className="text-xs text-indigo-600 font-bold bg-indigo-50/50">
-                                  ✏️ 직접 입력하기
-                                </SelectItem>
-                                {allCertificates.map(cert => (
-                                  <SelectItem key={cert} value={cert} className="text-xs font-medium">
-                                    {cert}
-                                  </SelectItem>
-                                ))}
-                              </SelectContent>
-                            </Select>
-                          )}
-                        </div>
-                      )}
-
-                      {/* 자격증 개수 */}
-                      {cond.mainCategory === 'cert' && cond.subType === 'count' && (
-                        <Select
-                          value={cond.value}
-                          onValueChange={val => handleValueChange(cond.id, val)}
-                        >
-                          <SelectTrigger className="h-9 text-xs font-bold bg-white border-slate-200">
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            <SelectItem value="1+" className="text-xs">1개 이상</SelectItem>
-                            <SelectItem value="2+" className="text-xs">2개 이상</SelectItem>
-                            <SelectItem value="3+" className="text-xs">3개 이상</SelectItem>
-                            <SelectItem value="0" className="text-xs">0개 (없음)</SelectItem>
-                          </SelectContent>
-                        </Select>
-                      )}
-
-                      {/* 출결: 완벽 개근 (우측 드롭다운 숨김) */}
-                      {cond.mainCategory === 'attendance' && cond.subType === 'perfect' && (
-                        <div className="h-9 px-3 bg-emerald-50/70 text-emerald-700 border border-emerald-200 rounded-lg font-bold text-xs flex items-center justify-between">
-                          <span>✨ 결석/지각/조퇴/결과 0건</span>
-                        </div>
-                      )}
-
-                      {/* 출결: 미인정 건수 직접 입력 */}
-                      {cond.mainCategory === 'attendance' && cond.subType === 'unexcused' && (
-                        <div className="flex items-center gap-1.5 w-full">
-                          <Input
-                            type="number"
-                            min={0}
-                            placeholder="0"
-                            value={cond.value}
-                            onChange={e => handleValueChange(cond.id, e.target.value)}
-                            className="h-9 text-xs font-bold bg-white border-slate-200 focus-visible:ring-indigo-500 flex-1 min-w-0"
-                          />
-                          <span className="text-xs font-bold text-slate-500 shrink-0">건 이하</span>
-                        </div>
-                      )}
-
-                      {/* 출결: 질병 건수 직접 입력 */}
-                      {cond.mainCategory === 'attendance' && cond.subType === 'disease' && (
-                        <div className="flex items-center gap-1.5 w-full">
-                          <Input
-                            type="number"
-                            min={0}
-                            placeholder="0"
-                            value={cond.value}
-                            onChange={e => handleValueChange(cond.id, e.target.value)}
-                            className="h-9 text-xs font-bold bg-white border-slate-200 focus-visible:ring-indigo-500 flex-1 min-w-0"
-                          />
-                          <span className="text-xs font-bold text-slate-500 shrink-0">건 이하</span>
-                        </div>
-                      )}
-
-                      {/* 취업/진로 상태 */}
-                      {cond.mainCategory === 'status' && (
-                        <Select
-                          value={cond.value}
-                          onValueChange={val => handleValueChange(cond.id, val)}
-                        >
-                          <SelectTrigger className="h-9 text-xs font-bold bg-white border-slate-200">
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            <SelectItem value="미취업" className="text-xs">미취업</SelectItem>
-                            <SelectItem value="취업" className="text-xs">취업 (취업완료/재직)</SelectItem>
-                            <SelectItem value="현장실습/도제OJT" className="text-xs">현장실습 / 도제OJT</SelectItem>
-                            <SelectItem value="채용진행중" className="text-xs">채용진행중</SelectItem>
-                            <SelectItem value="진학" className="text-xs">진학</SelectItem>
-                            <SelectItem value="제외인정자" className="text-xs">제외인정자</SelectItem>
-                          </SelectContent>
-                        </Select>
-                      )}
-
-                      {/* 성적/석차 범위 */}
-                      {cond.mainCategory === 'rank' && (
-                        <Select
-                          value={cond.value}
-                          onValueChange={val => handleValueChange(cond.id, val)}
-                        >
-                          <SelectTrigger className="h-9 text-xs font-bold bg-white border-slate-200">
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            <SelectItem value="top30" className="text-xs">성적 상위 30% 이내</SelectItem>
-                            <SelectItem value="top50" className="text-xs">성적 상위 50% 이내</SelectItem>
-                          </SelectContent>
-                        </Select>
-                      )}
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => handleRemoveCondition(cond.id)}
-                      className="p-2 text-slate-400 hover:text-rose-600 transition-colors self-end sm:self-center"
-                    >
-                      <Trash2 className="h-4 w-4" />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
-
-        <DialogFooter className="p-4 bg-white border-t border-slate-100 flex flex-row items-center justify-between gap-2 shrink-0">
-          <div className="flex items-center gap-3">
+          {selectedPresetId && (
             <Button
               type="button"
               variant="ghost"
-              onClick={handleReset}
-              className="text-xs font-bold text-slate-500 hover:text-slate-800 hover:bg-slate-100"
+              size="sm"
+              onClick={handleDeleteSelectedPreset}
+              className="h-8 px-2 text-xs text-rose-600 hover:bg-rose-50 rounded-lg"
+              title="선택한 프리셋 삭제"
             >
-              <RotateCcw className="h-3.5 w-3.5 mr-1" /> 필터 초기화
+              <Trash2 className="h-3.5 w-3.5" />
             </Button>
-            {previewMatchedCount !== null && (
-              <span className="inline-flex items-center gap-1.5 text-xs font-bold text-purple-800 bg-purple-50 border border-purple-200 px-3 py-1.5 rounded-xl animate-in fade-in">
-                <Users className="h-3.5 w-3.5 text-purple-600" />
-                <span>일치 학생:</span>
-                <span className="text-sm font-black text-purple-700">{previewMatchedCount}</span>명
-                <span className="text-[11px] text-slate-400 font-normal">/ 전체 {allStudents.length}명</span>
-              </span>
+          )}
+
+          {isSavingPreset ? (
+            <div className="flex items-center gap-1">
+              <Input
+                value={newPresetName}
+                onChange={(e) => setNewPresetName(e.target.value)}
+                placeholder="프리셋 이름..."
+                className="h-8 w-36 text-xs rounded-lg"
+                onKeyDown={(e) => e.key === 'Enter' && handleSavePreset()}
+              />
+              <Button type="button" size="sm" onClick={handleSavePreset} className="h-8 px-2.5 text-xs font-bold rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white">
+                저장
+              </Button>
+              <Button type="button" variant="ghost" size="sm" onClick={() => setIsSavingPreset(false)} className="h-8 px-1.5 rounded-lg">
+                <X className="h-3.5 w-3.5" />
+              </Button>
+            </div>
+          ) : (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setIsSavingPreset(true)}
+              className="h-8 px-2.5 text-xs font-bold rounded-lg border-slate-200 gap-1 shrink-0"
+            >
+              <BookmarkPlus className="h-3.5 w-3.5 text-indigo-600" />
+              현재 조건 저장
+            </Button>
+          )}
+        </div>
+
+        {/* 중앙: 1줄 3칸 조건 목록 */}
+        <div className="flex-1 overflow-y-auto px-5 py-3.5 space-y-2 bg-slate-50/40">
+          {conditions.map((cond) => {
+            const meta = CATEGORY_META[cond.mainCategory] || CATEGORY_META.status;
+            const op: ConditionOperator = cond.operator || meta.defaultOp;
+            const isPerfectAttendance = cond.mainCategory === 'attendance' && cond.subType === 'perfect';
+            const opList = isPerfectAttendance
+              ? OPERATORS_BY_KIND.training
+              : OPERATORS_BY_KIND[meta.kind];
+            const hideValueSlot = op === 'is_empty' || op === 'is_not_empty' || isPerfectAttendance;
+            const isMultiSelectKind = meta.kind === 'select' || meta.kind === 'cert';
+            const selectedArr = (cond.value || '')
+              .split(',')
+              .map((v) => v.trim())
+              .filter(Boolean);
+            const isPickerOpen = openPickerId === cond.id;
+
+            return (
+              <div key={cond.id} className="rounded-xl border border-slate-200/90 bg-white p-2 space-y-2 shadow-2xs">
+                <div className="flex items-center gap-1.5">
+                  {/* 1. 항목 선택 */}
+                  <Select
+                    value={cond.mainCategory}
+                    onValueChange={(v) => handleCategoryChange(cond.id, v as MainCategory)}
+                  >
+                    <SelectTrigger className="h-8 w-[132px] shrink-0 text-xs font-bold rounded-lg border-slate-200 bg-slate-50/70">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent className="rounded-xl max-h-72">
+                      <SelectGroup>
+                        <SelectLabel className="text-[10px] font-bold text-slate-400">학적 · 진로</SelectLabel>
+                        <SelectItem value="major" className="text-xs">학과</SelectItem>
+                        <SelectItem value="class_info" className="text-xs">학반</SelectItem>
+                        <SelectItem value="course" className="text-xs">희망진로코스</SelectItem>
+                        <SelectItem value="current_course" className="text-xs">최종진로코스</SelectItem>
+                        <SelectItem value="aspiration" className="text-xs">진로희망</SelectItem>
+                        <SelectItem value="middle_school" className="text-xs">출신중학교</SelectItem>
+                      </SelectGroup>
+                      <SelectGroup>
+                        <SelectLabel className="text-[10px] font-bold text-slate-400">취업 · 실습</SelectLabel>
+                        <SelectItem value="status" className="text-xs">취업상태</SelectItem>
+                        <SelectItem value="company" className="text-xs">회사명</SelectItem>
+                        <SelectItem value="company_type" className="text-xs">기업유형</SelectItem>
+                        <SelectItem value="training" className="text-xs">현장실습·복교</SelectItem>
+                      </SelectGroup>
+                      <SelectGroup>
+                        <SelectLabel className="text-[10px] font-bold text-slate-400">자격 · 성적 · 출결</SelectLabel>
+                        <SelectItem value="cert" className="text-xs">보유 자격증</SelectItem>
+                        <SelectItem value="cert_count" className="text-xs">자격증 개수</SelectItem>
+                        <SelectItem value="rank" className="text-xs">내신 석차(%)</SelectItem>
+                        <SelectItem value="attendance" className="text-xs">출결(개근·결석)</SelectItem>
+                      </SelectGroup>
+                      <SelectGroup>
+                        <SelectLabel className="text-[10px] font-bold text-slate-400">기타</SelectLabel>
+                        <SelectItem value="military" className="text-xs">병역희망</SelectItem>
+                        <SelectItem value="region" className="text-xs">희망지역</SelectItem>
+                        <SelectItem value="remarks" className="text-xs">비고·메모</SelectItem>
+                      </SelectGroup>
+                    </SelectContent>
+                  </Select>
+
+                  {/* 출결 세부항목 (출결일 때만 표시) */}
+                  {cond.mainCategory === 'attendance' && (
+                    <Select
+                      value={cond.subType || 'unexcused'}
+                      onValueChange={(v) =>
+                        handleUpdateCondition(cond.id, {
+                          subType: v,
+                          operator: v === 'perfect' ? 'in' : 'lte',
+                          value: '0',
+                          valueTo: '',
+                        })
+                      }
+                    >
+                      <SelectTrigger className="h-8 w-[88px] shrink-0 text-xs font-semibold rounded-lg border-slate-200">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent className="rounded-xl">
+                        <SelectItem value="perfect" className="text-xs">개근</SelectItem>
+                        <SelectItem value="unexcused" className="text-xs">미인정</SelectItem>
+                        <SelectItem value="disease" className="text-xs">질병</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  )}
+
+                  {/* 2. 연산자 선택 */}
+                  <Select
+                    value={op}
+                    onValueChange={(v) =>
+                      handleUpdateCondition(cond.id, { operator: v as ConditionOperator })
+                    }
+                  >
+                    <SelectTrigger
+                      className={cn(
+                        'h-8 w-[112px] shrink-0 text-xs font-bold rounded-lg border-slate-200',
+                        (op === 'not_in' || op === 'not_contains' || op === 'none') &&
+                          'text-rose-700 bg-rose-50/70 border-rose-200'
+                      )}
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent className="rounded-xl">
+                      {opList.map((o) => (
+                        <SelectItem key={o.value} value={o.value} className="text-xs font-medium">
+                          {o.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+
+                  {/* 3. 값 입력 / 선택 */}
+                  {!hideValueSlot ? (
+                    <div className="flex-1 min-w-0">
+                      {isMultiSelectKind ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCertSearch('');
+                            setOpenPickerId(isPickerOpen ? null : cond.id);
+                          }}
+                          className="w-full h-8 px-2.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-left text-xs flex items-center justify-between gap-1 cursor-pointer"
+                        >
+                          <span className={cn('truncate', selectedArr.length === 0 ? 'text-slate-400' : 'font-semibold text-slate-800')}>
+                            {selectedArr.length === 0
+                              ? '항목 선택...'
+                              : selectedArr.length <= 2
+                                ? selectedArr.join(', ')
+                                : `${selectedArr[0]} 외 ${selectedArr.length - 1}개`}
+                          </span>
+                          {isPickerOpen ? (
+                            <ChevronUp className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+                          ) : (
+                            <ChevronDown className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+                          )}
+                        </button>
+                      ) : meta.kind === 'training' ? (
+                        <Select
+                          value={cond.value || 'has_training'}
+                          onValueChange={(v) => handleUpdateCondition(cond.id, { value: v })}
+                        >
+                          <SelectTrigger className="h-8 text-xs font-semibold rounded-lg border-slate-200">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent className="rounded-xl">
+                            {TRAINING_OPTIONS.map((t) => (
+                              <SelectItem key={t.value} value={t.value} className="text-xs">
+                                {t.label}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      ) : meta.kind === 'numeric' || cond.mainCategory === 'attendance' ? (
+                        <div className="flex items-center gap-1">
+                          <Input
+                            type="number"
+                            value={cond.value}
+                            onChange={(e) => handleUpdateCondition(cond.id, { value: e.target.value })}
+                            placeholder={cond.mainCategory === 'rank' ? '예: 30' : '0'}
+                            className="h-8 text-xs rounded-lg"
+                          />
+                          {op === 'between' && (
+                            <>
+                              <span className="text-xs text-slate-400 font-bold">~</span>
+                              <Input
+                                type="number"
+                                value={cond.valueTo || ''}
+                                onChange={(e) => handleUpdateCondition(cond.id, { valueTo: e.target.value })}
+                                placeholder="끝값"
+                                className="h-8 text-xs rounded-lg"
+                              />
+                            </>
+                          )}
+                        </div>
+                      ) : (
+                        <Input
+                          value={cond.value}
+                          onChange={(e) => handleUpdateCondition(cond.id, { value: e.target.value })}
+                          placeholder="검색어 입력 (쉼표로 구분)"
+                          className="h-8 text-xs rounded-lg"
+                        />
+                      )}
+                    </div>
+                  ) : (
+                    <div className="flex-1 text-[11px] font-medium text-slate-400 px-1 truncate">
+                      {isPerfectAttendance
+                        ? op === 'not_in'
+                          ? '개근이 아닌 학생'
+                          : '미인정·질병·기타 0건'
+                        : op === 'is_empty'
+                          ? '값이 비어있는 학생'
+                          : '값이 입력된 학생'}
+                    </div>
+                  )}
+
+                  {/* 삭제 버튼 */}
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveCondition(cond.id)}
+                    className="h-8 w-7 flex items-center justify-center rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 shrink-0 cursor-pointer"
+                    title="조건 삭제"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+
+                {/* 다중 칩 선택 펼침 영역 */}
+                {isMultiSelectKind && isPickerOpen && !hideValueSlot && (
+                  <div className="pt-2 border-t border-slate-100 space-y-1.5">
+                    {cond.mainCategory === 'cert' && (
+                      <Input
+                        value={certSearch}
+                        onChange={(e) => setCertSearch(e.target.value)}
+                        placeholder="자격증 검색 또는 직접 입력 후 Enter..."
+                        className="h-7 text-xs rounded-lg"
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && certSearch.trim()) {
+                            e.preventDefault();
+                            handleToggleMultiValue(cond.id, certSearch.trim());
+                            setCertSearch('');
+                          }
+                        }}
+                      />
+                    )}
+                    <div className="max-h-32 overflow-y-auto flex flex-wrap gap-1">
+                      {getSelectOptionsForCategory(cond.mainCategory)
+                        .filter((opt) =>
+                          cond.mainCategory === 'cert' && certSearch.trim()
+                            ? opt.toLowerCase().includes(certSearch.trim().toLowerCase())
+                            : true
+                        )
+                        .map((opt) => {
+                          const active = selectedArr.includes(opt);
+                          return (
+                            <button
+                              key={opt}
+                              type="button"
+                              onClick={() => handleToggleMultiValue(cond.id, opt)}
+                              className={cn(
+                                'px-2 py-0.5 rounded-full text-[11px] font-bold border transition-colors cursor-pointer inline-flex items-center gap-1',
+                                active
+                                  ? 'bg-indigo-600 text-white border-indigo-600'
+                                  : 'bg-slate-50 text-slate-700 border-slate-200 hover:border-indigo-300'
+                              )}
+                            >
+                              {active && <Check className="h-2.5 w-2.5" />}
+                              {opt}
+                            </button>
+                          );
+                        })}
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })}
+
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={handleAddCondition}
+            className="w-full h-8 rounded-xl border-dashed border-slate-300 text-xs font-bold text-slate-600 hover:text-indigo-600 hover:border-indigo-300 hover:bg-indigo-50/40 gap-1"
+          >
+            <Plus className="h-3.5 w-3.5" /> 조건 추가
+          </Button>
+        </div>
+
+        {/* 실시간 매칭 학생 미리보기 (선택 시에만 펼침) */}
+        {showPreviewList && (
+          <div className="px-5 py-2.5 border-t border-slate-200 bg-slate-50 max-h-40 overflow-y-auto space-y-1 shrink-0">
+            <div className="text-[11px] font-bold text-slate-600 mb-1">
+              일치 학생 미리보기 ({previewMatchedStudents.length}명)
+            </div>
+            {previewMatchedStudents.length === 0 ? (
+              <div className="text-xs text-slate-400 py-2">조건과 일치하는 학생이 없습니다.</div>
+            ) : (
+              <div className="flex flex-wrap gap-1.5">
+                {previewMatchedStudents.slice(0, 60).map((s) => (
+                  <span
+                    key={s.id}
+                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white border border-slate-200 text-[11px] font-semibold text-slate-700"
+                  >
+                    <span className="text-slate-400">{s.major?.slice(0, 2)} {s.class_info}-{s.student_number}</span>
+                    <span>{s.student_name}</span>
+                  </span>
+                ))}
+                {previewMatchedStudents.length > 60 && (
+                  <span className="text-[11px] text-slate-500 font-semibold self-center">
+                    외 {previewMatchedStudents.length - 60}명
+                  </span>
+                )}
+              </div>
             )}
           </div>
-          <div className="flex gap-2">
-            <Button type="button" variant="outline" onClick={onClose} className="text-xs font-bold border-slate-200">
+        )}
+
+        <DialogFooter className="px-5 py-3 border-t border-slate-100 bg-white flex items-center justify-between sm:justify-between gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => setShowPreviewList((v) => !v)}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-extrabold cursor-pointer transition-colors"
+            title="일치하는 학생 명단 미리보기"
+          >
+            <span>일치 {previewMatchedStudents.length}명</span>
+            {showPreviewList ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronUp className="h-3.5 w-3.5" />}
+          </button>
+
+          <div className="flex items-center gap-1.5">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={handleReset}
+              className="h-8 px-2.5 rounded-lg text-xs font-bold text-slate-500 gap-1"
+            >
+              <RotateCcw className="h-3.5 w-3.5" /> 초기화
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={onClose}
+              className="h-8 px-3 rounded-lg text-xs font-bold"
+            >
               취소
             </Button>
             <Button
               type="button"
+              size="sm"
               onClick={handleApply}
-              className="text-xs font-bold bg-slate-900 hover:bg-slate-800 text-white shadow-sm px-6"
+              className="h-8 px-4 rounded-lg text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white"
             >
-              <Check className="h-4 w-4 mr-1" /> 
-              {previewMatchedCount !== null ? `${previewMatchedCount}명 하이라이트 적용` : '하이라이트 적용'}
+              적용하기
             </Button>
           </div>
         </DialogFooter>

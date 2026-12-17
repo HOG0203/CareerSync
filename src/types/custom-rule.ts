@@ -1,10 +1,46 @@
-export type MainCategory = 'major' | 'course' | 'current_course' | 'cert' | 'attendance' | 'status' | 'rank';
+export type MainCategory =
+  | 'major'
+  | 'class_info'
+  | 'course'
+  | 'current_course'
+  | 'aspiration'
+  | 'status'
+  | 'company'
+  | 'company_type'
+  | 'training'
+  | 'cert'
+  | 'cert_count'
+  | 'rank'
+  | 'attendance'
+  | 'military'
+  | 'region'
+  | 'middle_school'
+  | 'remarks';
+
+export type ConditionOperator =
+  | 'in'
+  | 'not_in'
+  | 'contains'
+  | 'not_contains'
+  | 'is_empty'
+  | 'is_not_empty'
+  | 'eq'
+  | 'gte'
+  | 'lte'
+  | 'gt'
+  | 'lt'
+  | 'between'
+  | 'any'
+  | 'all'
+  | 'none';
 
 export interface ConditionItem {
   id: string;
   mainCategory: MainCategory;
   subType: string;
+  operator?: ConditionOperator;
   value: string;
+  valueTo?: string;
 }
 
 export interface CustomRule {
