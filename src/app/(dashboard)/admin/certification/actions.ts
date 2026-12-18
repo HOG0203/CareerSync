@@ -3532,6 +3532,7 @@ export async function bulkSyncCareerCoursesAction(params: {
   semester: 1 | 2; // 1학기 or 2학기
   skipExistingThisTerm: boolean; // 해당 학기에 이미 코스가 있으면 유지
   selectedStudentIds?: string[]; // 선택된 학생만 적용 (옵션)
+  selectedCourses?: string[]; // 선택된 진로코스만 적용 (옵션)
 }): Promise<{
   success: boolean;
   processedCount: number;
@@ -3569,14 +3570,25 @@ export async function bulkSyncCareerCoursesAction(params: {
     let processedCount = 0;
     let skippedCount = 0;
 
-    const studentIdsToProcess = params.selectedStudentIds && params.selectedStudentIds.length > 0
+    const selectedCourseSet = params.selectedCourses !== undefined
+      ? new Set(params.selectedCourses)
+      : null;
+
+    const studentIdsToProcess = params.selectedStudentIds !== undefined
       ? new Set(params.selectedStudentIds)
       : null;
 
+    if ((selectedCourseSet && selectedCourseSet.size === 0) || (studentIdsToProcess && studentIdsToProcess.size === 0)) {
+      return { success: true, processedCount: 0, skippedCount: 0, targetTerm };
+    }
+
     // 기존 student_cert_evaluations 조회
-    const targetStudentIds = candidates
-      .filter(c => !studentIdsToProcess || studentIdsToProcess.has(c.id))
-      .map(c => c.id);
+    const targetCandidates = candidates.filter(c => {
+      if (selectedCourseSet && !selectedCourseSet.has(c.standardCourse)) return false;
+      if (studentIdsToProcess && !studentIdsToProcess.has(c.id)) return false;
+      return true;
+    });
+    const targetStudentIds = targetCandidates.map(c => c.id);
 
     if (targetStudentIds.length === 0) {
       return { success: true, processedCount: 0, skippedCount: 0, targetTerm };
@@ -3592,10 +3604,7 @@ export async function bulkSyncCareerCoursesAction(params: {
 
     const upsertPayloads: any[] = [];
 
-    for (const cand of candidates) {
-      if (studentIdsToProcess && !studentIdsToProcess.has(cand.id)) {
-        continue;
-      }
+    for (const cand of targetCandidates) {
 
       const existingRow = existingMap.get(cand.id) || {};
       const empDetails = existingRow.employment_details || {};
@@ -3666,7 +3675,8 @@ export async function bulkSyncCareerCoursesAction(params: {
           academicYear: params.academicYear,
           targetTerm,
           processedCount,
-          skippedCount
+          skippedCount,
+          ...(params.selectedCourses ? { selectedCourses: params.selectedCourses } : {}),
         }
       });
     } catch (auditErr) {

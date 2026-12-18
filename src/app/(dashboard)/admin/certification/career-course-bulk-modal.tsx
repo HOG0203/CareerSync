@@ -120,6 +120,7 @@ export function CareerCourseBulkModal({
 
   const [candidates, setCandidates] = React.useState<any[]>([]);
   const [courseStats, setCourseStats] = React.useState<Record<string, number>>({});
+  const [selectedCourses, setSelectedCourses] = React.useState<string[]>([]);
 
   // 타겟 학기 (예: 3학년 2학기 -> '3-2')
   const targetTerm = `${grade}-${semester}`;
@@ -133,8 +134,11 @@ export function CareerCourseBulkModal({
         academicYear,
       });
       if (res.success) {
-        setCandidates(res.candidates || []);
-        setCourseStats(res.courseStats || {});
+        const nextCandidates = res.candidates || [];
+        const nextStats = res.courseStats || {};
+        setCandidates(nextCandidates);
+        setCourseStats(nextStats);
+        setSelectedCourses(OFFICIAL_CAREER_COURSES.filter(c => (nextStats[c] || 0) > 0));
       } else {
         toast({
           variant: 'destructive',
@@ -189,24 +193,49 @@ export function CareerCourseBulkModal({
 
   const currentTermOption = termOptions.find(o => o.semester === semester) || termOptions[0];
 
-  // 실제 반영 예정 학생 수 계산 (이번 학기에 이미 등록되어 스킵되는 학생 제외)
+  // 감지된 코스 목록 및 선택된 코스 기반 필터링
+  const detectedCourses = React.useMemo(() => {
+    return OFFICIAL_CAREER_COURSES.filter((c) => (courseStats[c] || 0) > 0);
+  }, [courseStats]);
+
+  const filteredCandidates = React.useMemo(() => {
+    const selectedSet = new Set(selectedCourses);
+    return candidates.filter((c) => selectedSet.has(c.standardCourse));
+  }, [candidates, selectedCourses]);
+
+  const isAllCoursesSelected =
+    detectedCourses.length > 0 && detectedCourses.every((c) => selectedCourses.includes(c));
+
+  const toggleCourse = (courseName: string) => {
+    setSelectedCourses((prev) =>
+      prev.includes(courseName)
+        ? prev.filter((c) => c !== courseName)
+        : [...prev, courseName]
+    );
+  };
+
+  const toggleAllCourses = () => {
+    setSelectedCourses(isAllCoursesSelected ? [] : [...detectedCourses]);
+  };
+
+  // 실제 반영 예정 학생 수 계산 (선택된 코스 중 이번 학기에 이미 등록되어 스킵되는 학생 제외)
   const targetCount = React.useMemo(() => {
-    return candidates.filter((c) => {
+    return filteredCandidates.filter((c) => {
       if (skipExistingThisTerm && c.existingTerms.includes(targetTerm)) {
         return false;
       }
       return true;
     }).length;
-  }, [candidates, skipExistingThisTerm, targetTerm]);
+  }, [filteredCandidates, skipExistingThisTerm, targetTerm]);
 
-  // 이미 이번 학기에 등록된 학생 수
+  // 이미 이번 학기에 등록된 학생 수 (선택된 코스 기준)
   const alreadyRegisteredCount = React.useMemo(() => {
-    return candidates.filter((c) => c.existingTerms.includes(targetTerm)).length;
-  }, [candidates, targetTerm]);
+    return filteredCandidates.filter((c) => c.existingTerms.includes(targetTerm)).length;
+  }, [filteredCandidates, targetTerm]);
 
   // 우선순위 정렬된 학생 목록 (1.확정코스순 -> 2.학과순 -> 3.학반순 -> 4.번호 자연정렬 순)
   const sortedCandidates = React.useMemo(() => {
-    return [...candidates].sort((a, b) => {
+    return [...filteredCandidates].sort((a, b) => {
       // 1순위. 확정 진로코스 순
       const courseIdxA = COURSE_SORT_ORDER.indexOf(a.standardCourse);
       const courseIdxB = COURSE_SORT_ORDER.indexOf(b.standardCourse);
@@ -234,7 +263,7 @@ export function CareerCourseBulkModal({
 
       return (a.studentName || '').localeCompare(b.studentName || '', 'ko');
     });
-  }, [candidates]);
+  }, [filteredCandidates]);
 
   // 적용 대상 학생 엑셀 다운로드 (사전 검토용)
   const handleDownloadExcel = async () => {
@@ -301,11 +330,20 @@ export function CareerCourseBulkModal({
 
   // 확정 실행
   const handleConfirm = async () => {
+    if (selectedCourses.length === 0) {
+      toast({
+        variant: 'destructive',
+        title: '선택된 코스 없음',
+        description: '확정할 진로코스를 1개 이상 선택해주세요.',
+      });
+      return;
+    }
+
     if (targetCount === 0) {
       toast({
         variant: 'destructive',
         title: '적용 대상 없음',
-        description: `모든 학생이 이미 이번 ${targetTerm}학기에 등록되어 있거나 대상 학생이 없습니다.`,
+        description: `선택한 코스의 학생이 모두 이미 이번 ${targetTerm}학기에 등록되어 있거나 대상 학생이 없습니다.`,
       });
       return;
     }
@@ -317,6 +355,7 @@ export function CareerCourseBulkModal({
         academicYear,
         semester,
         skipExistingThisTerm,
+        selectedCourses,
       });
 
       if (res.success) {
@@ -548,23 +587,63 @@ export function CareerCourseBulkModal({
                     </div>
                   </div>
 
-                  {/* 코스별 분포 요약 */}
-                  <div className="flex flex-wrap items-center gap-1.5 pt-1.5 border-t border-slate-100">
-                    <span className="text-[10px] text-slate-400 font-bold shrink-0">감지 코스:</span>
-                    {OFFICIAL_CAREER_COURSES.map(courseName => {
-                      const count = courseStats[courseName] || 0;
-                      if (count === 0) return null;
-                      return (
-                        <Badge
-                          key={courseName}
-                          variant="outline"
-                          className="bg-slate-50 border-slate-200 text-slate-700 text-[11px] py-0.5 px-2 gap-1 font-bold"
-                        >
-                          <span>{courseName}</span>
-                          <span className="text-indigo-600 font-black">{count}명</span>
-                        </Badge>
-                      );
-                    })}
+                  {/* 코스별 분포 및 확정 대상 코스 선택 */}
+                  <div className="pt-2 border-t border-slate-100 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] text-slate-600 font-bold">
+                        감지 코스 선택{' '}
+                        <span className="text-indigo-600 font-extrabold">
+                          ({selectedCourses.length}/{detectedCourses.length})
+                        </span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={toggleAllCourses}
+                        className="text-[11px] font-bold text-indigo-600 hover:text-indigo-800 hover:underline cursor-pointer"
+                      >
+                        {isAllCoursesSelected ? '전체 해제' : '전체 선택'}
+                      </button>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {detectedCourses.map(courseName => {
+                        const count = courseStats[courseName] || 0;
+                        const isSelected = selectedCourses.includes(courseName);
+                        return (
+                          <button
+                            key={courseName}
+                            type="button"
+                            onClick={() => toggleCourse(courseName)}
+                            aria-pressed={isSelected}
+                            className={cn(
+                              'inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-bold transition-all cursor-pointer select-none',
+                              isSelected
+                                ? 'bg-indigo-50 border-indigo-400 text-indigo-800 shadow-2xs hover:bg-indigo-100/80'
+                                : 'bg-slate-50 border-slate-200 text-slate-400 opacity-75 hover:opacity-100 hover:border-slate-300'
+                            )}
+                          >
+                            <span
+                              className={cn(
+                                'inline-flex h-3.5 w-3.5 items-center justify-center rounded border text-[9px]',
+                                isSelected
+                                  ? 'bg-indigo-600 border-indigo-600 text-white'
+                                  : 'bg-white border-slate-300 text-transparent'
+                              )}
+                            >
+                              <Check className="h-2.5 w-2.5 stroke-[3]" />
+                            </span>
+                            <span>{courseName}</span>
+                            <span
+                              className={cn(
+                                'font-black',
+                                isSelected ? 'text-indigo-600' : 'text-slate-400'
+                              )}
+                            >
+                              {count}명
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
                   </div>
                 </div>
 
@@ -572,7 +651,7 @@ export function CareerCourseBulkModal({
                 <div className="border border-slate-200 rounded-xl overflow-hidden bg-white">
                   <div className="p-2.5 bg-slate-100/80 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs font-bold text-slate-700">
                     <div className="flex items-center gap-2">
-                      <span>적용 대상 학생 미리보기 ({candidates.length}명)</span>
+                      <span>적용 대상 학생 미리보기 ({filteredCandidates.length}명)</span>
                       <span className="text-[11px] text-slate-500 font-normal hidden sm:inline">
                         • 확정 시 기존 이수 학기에 {targetTerm}이 누적됩니다
                       </span>
@@ -582,7 +661,7 @@ export function CareerCourseBulkModal({
                       variant="outline"
                       size="sm"
                       onClick={handleDownloadExcel}
-                      disabled={isDownloadingExcel || candidates.length === 0}
+                      disabled={isDownloadingExcel || filteredCandidates.length === 0}
                       className="h-7 px-2.5 text-[11px] font-bold text-emerald-700 hover:text-emerald-800 bg-white hover:bg-emerald-50 border-emerald-300 rounded-lg gap-1 shadow-2xs shrink-0 self-end sm:self-auto cursor-pointer"
                       title="적용 대상 학생 명단 엑셀 다운로드"
                     >
@@ -605,7 +684,14 @@ export function CareerCourseBulkModal({
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100">
-                        {sortedCandidates.map((c, idx) => {
+                        {sortedCandidates.length === 0 ? (
+                          <tr>
+                            <td colSpan={8} className="p-6 text-center text-xs text-slate-400 font-medium">
+                              선택된 진로코스가 없습니다. 위 &apos;감지 코스 선택&apos;에서 확정할 코스를 선택해주세요.
+                            </td>
+                          </tr>
+                        ) : (
+                          sortedCandidates.map((c, idx) => {
                           const isAlreadyRegistered = c.existingTerms.includes(targetTerm);
                           const willSkip = skipExistingThisTerm && isAlreadyRegistered;
 
@@ -657,7 +743,8 @@ export function CareerCourseBulkModal({
                               </td>
                             </tr>
                           );
-                        })}
+                        })
+                        )}
                       </tbody>
                     </table>
                   </div>
@@ -682,7 +769,7 @@ export function CareerCourseBulkModal({
               type="button"
               size="sm"
               onClick={handleConfirm}
-              disabled={isProcessing || isRollingBack || isLoading || targetCount === 0}
+              disabled={isProcessing || isRollingBack || isLoading || selectedCourses.length === 0 || targetCount === 0}
               className="rounded-xl text-xs font-black bg-indigo-600 hover:bg-indigo-700 text-white shadow-xs gap-1.5 cursor-pointer"
             >
               {isProcessing ? (
