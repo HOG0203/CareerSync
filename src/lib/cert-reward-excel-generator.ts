@@ -66,13 +66,20 @@ export function getStudentRecipientInfo(
   };
 
   // 1. 이번 회차에 이미 확정된 포상 이력 조회 (동일 academicYear 및 semester, 확정일자 일치)
-  const currentPrize = history.find(r => 
-    r.rewardType === 'prize' && 
-    r.status !== 'cancelled' && 
-    r.academicYear === academicYear &&
-    (semester === undefined || !r.semester || r.semester === semester) &&
-    isDateMatch(r)
-  );
+  // 같은 학년도 내 여러 회차 확정 이력이 있는 경우 가장 높은 등급/최신 일자 기준 선택
+  const matchingPrizes = history
+    .filter(r =>
+      r.rewardType === 'prize' &&
+      r.status !== 'cancelled' &&
+      r.academicYear === academicYear &&
+      (semester === undefined || !r.semester || r.semester === semester) &&
+      isDateMatch(r)
+    )
+    .sort((a, b) =>
+      (RANK_WEIGHT[b.certifiedRank] ?? 0) - (RANK_WEIGHT[a.certifiedRank] ?? 0) ||
+      (b.awardedDate || '').localeCompare(a.awardedDate || '')
+    );
+  const currentPrize = matchingPrizes[0];
 
   const currentAward = history.find(r => 
     r.rewardType === 'certificate_award' && 
@@ -116,8 +123,17 @@ export function getStudentRecipientInfo(
   let hasPrize = false;
   let prizeName = '-';
   let isPrizeUpgrade = false;
+  let isPendingPrizeEligibility = false;
 
-  if (currentPrize) {
+  const canIncludePending = !onlyAwarded && (!targetAwardedDate || targetAwardedDate === 'all');
+
+  if (canIncludePending && student.rewardEligibility?.prize?.eligible) {
+    // 수령예정자 포함 모드: 올해 하위 등급 기확정 후 상위 등급으로 승급했거나 최초 달성한 경우 우선 반영
+    hasPrize = true;
+    prizeName = student.rewardEligibility.prize.recommendedPrizeName;
+    isPrizeUpgrade = Boolean(student.rewardEligibility.prize.isUpgrade);
+    isPendingPrizeEligibility = true;
+  } else if (currentPrize) {
     // 이번 회차에 확정된 상품이 있는 경우:
     // 과거 확정 기록과 비교하여 동일 등급 중복인지 검증 (안전 장치)
     const currentPrizeWeight = RANK_WEIGHT[currentPrize.certifiedRank] ?? 0;
@@ -126,11 +142,6 @@ export function getStudentRecipientInfo(
       prizeName = currentPrize.itemName;
       isPrizeUpgrade = maxEarlierWeight !== -1;
     }
-  } else if (!onlyAwarded && (!targetAwardedDate || targetAwardedDate === 'all') && student.rewardEligibility?.prize?.eligible) {
-    // 아직 확정 전이지만 이번 회차 지급 자격이 충족된 경우 (승급 또는 최초)
-    hasPrize = true;
-    prizeName = student.rewardEligibility.prize.recommendedPrizeName;
-    isPrizeUpgrade = Boolean(student.rewardEligibility.prize.isUpgrade && maxEarlierWeight !== -1);
   }
 
   // 4. 옥저인재인증상(Certificate Award) 수여 여부 판정 (재학 중 1회 한정)
@@ -152,8 +163,8 @@ export function getStudentRecipientInfo(
   // 5. 종합 판정: 상품 또는 인증상 중 하나라도 실제 지급 대상인가?
   const isRecipient = hasPrize || hasAward;
 
-  // 표시 점수 및 등급: 확정 스냅샷 점수가 유효(> 0)하면 우선, 0점(소급 등록 등)이면 현재 종합점수 사용
-  const activeRecord = currentPrize || currentAward;
+  // 표시 점수 및 등급: 미확정 승급/신규 예정자는 현재 점수/등급, 확정자는 스냅샷 점수/등급 우선
+  const activeRecord = isPendingPrizeEligibility ? undefined : (currentPrize || currentAward);
   const displayScore = (activeRecord?.certifiedScore && activeRecord.certifiedScore > 0)
     ? activeRecord.certifiedScore
     : student.totalScore;
@@ -163,7 +174,7 @@ export function getStudentRecipientInfo(
 
   // 비고란 문구
   let remarks = '';
-  if (currentPrize?.remarks) {
+  if (!isPendingPrizeEligibility && currentPrize?.remarks) {
     remarks = currentPrize.remarks;
   } else if (isPrizeUpgrade) {
     remarks = '승급 지급';

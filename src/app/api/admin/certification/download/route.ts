@@ -99,6 +99,10 @@ function copyWorksheet(
       ) {
         return;
       }
+      // 4. 하단 요약 박스 기존 병합(AB13:AL13, AB14:AL14 등 13~14행) 제외 (동적 우측 하단 정렬로 대체)
+      if (mergeRange.includes('13:') || mergeRange.includes('14:')) {
+        return;
+      }
 
       try {
         targetSheet.mergeCells(mergeRange);
@@ -153,6 +157,215 @@ function copyColumnStyles(
     const targetCell = targetSheet.getRow(r).getCell(targetColNum);
     if (sourceCell.style) {
       targetCell.style = { ...sourceCell.style };
+    }
+  }
+}
+
+// 보고서 시트 전체에 일관된 배경색, 테두리, 폰트, 정렬, 숫자 서식 적용
+function applyCleanReportStyling(
+  sheet: ExcelJS.Worksheet,
+  totalColNum: number
+) {
+  const lastColNum = totalColNum + 4;
+  const fontName = '맑은 고딕';
+
+  const thinSlateBorder: Partial<ExcelJS.Border> = { style: 'thin', color: { argb: 'FFCBD5E1' } };
+  const medSlateBorder: Partial<ExcelJS.Border> = { style: 'medium', color: { argb: 'FF475569' } };
+  const headerBottomBorder: Partial<ExcelJS.Border> = { style: 'medium', color: { argb: 'FF334155' } };
+
+  const makeGridBorder = (
+    top: Partial<ExcelJS.Border> = thinSlateBorder,
+    bottom: Partial<ExcelJS.Border> = thinSlateBorder,
+    left: Partial<ExcelJS.Border> = thinSlateBorder,
+    right: Partial<ExcelJS.Border> = thinSlateBorder
+  ): Partial<ExcelJS.Borders> => ({ top, bottom, left, right });
+
+  // 1. 열 너비 및 뷰/인쇄 설정 정리
+  sheet.getColumn(1).width = 18;
+  sheet.getColumn(2).width = 9;
+  for (let c = 3; c <= 6; c++) {
+    sheet.getColumn(c).width = 7.5;
+  }
+  for (let c = 7; c < totalColNum; c++) {
+    sheet.getColumn(c).width = 5.2;
+  }
+  sheet.getColumn(totalColNum).width = 8.5;
+  for (let c = totalColNum + 1; c <= lastColNum; c++) {
+    sheet.getColumn(c).width = 11;
+  }
+
+  sheet.views = [
+    {
+      state: 'frozen',
+      xSplit: 2,
+      ySplit: 3,
+      showGridLines: true,
+    },
+  ];
+  sheet.pageSetup = {
+    ...sheet.pageSetup,
+    orientation: 'landscape',
+    fitToPage: true,
+    fitToWidth: 1,
+    fitToHeight: 1,
+  };
+
+  // 2. 1행: 대제목 스타일
+  const titleRow = sheet.getRow(1);
+  titleRow.height = 44;
+  for (let c = 1; c <= lastColNum; c++) {
+    const cell = titleRow.getCell(c);
+    cell.font = { name: fontName, size: 15, bold: true, color: { argb: 'FF1E293B' } };
+    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFEEF2FF' } };
+    cell.alignment = { horizontal: 'center', vertical: 'middle' };
+    cell.border = makeGridBorder(
+      medSlateBorder,
+      headerBottomBorder,
+      c === 1 ? medSlateBorder : undefined,
+      c === lastColNum ? medSlateBorder : undefined
+    );
+  }
+
+  // 3. 2~3행: 테이블 헤더 스타일
+  const row2 = sheet.getRow(2);
+  const row3 = sheet.getRow(3);
+  row2.height = 28;
+  row3.height = 115;
+
+  for (let c = 1; c <= lastColNum; c++) {
+    const c2 = row2.getCell(c);
+    const c3 = row3.getCell(c);
+
+    // 섹션별 헤더 배경색 구분
+    let row2Bg = 'FFE0E7FF'; // 기본 Indigo 100
+    let row3Bg = 'FFF8FAFC'; // 기본 Slate 50
+    if (c <= 2) {
+      row2Bg = 'FFE2E8F0';
+      row3Bg = 'FFE2E8F0';
+    } else if (c <= 6) {
+      row2Bg = 'FFDBEAFE';
+      row3Bg = c === 6 ? 'FFDBEAFE' : 'FFEFF6FF';
+    } else if (c >= totalColNum) {
+      row2Bg = 'FFE0F2FE';
+      row3Bg = 'FFE0F2FE';
+    }
+
+    const leftB = c === 1 || c === 3 || c === 7 || c === totalColNum ? medSlateBorder : thinSlateBorder;
+    const rightB = c === lastColNum ? medSlateBorder : thinSlateBorder;
+
+    c2.font = { name: fontName, size: 10, bold: true, color: { argb: 'FF0F172A' } };
+    c2.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: row2Bg } };
+    c2.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+    c2.border = makeGridBorder(medSlateBorder, thinSlateBorder, leftB, rightB);
+
+    const isCertCol = c >= 7 && c < totalColNum;
+    c3.font = { name: fontName, size: isCertCol ? 9 : 10, bold: true, color: { argb: 'FF1E293B' } };
+    c3.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: row3Bg } };
+    c3.alignment = isCertCol
+      ? { horizontal: 'center', vertical: 'middle', wrapText: true, textRotation: 'vertical' }
+      : { horizontal: 'center', vertical: 'middle', wrapText: true };
+    c3.border = makeGridBorder(thinSlateBorder, headerBottomBorder, leftB, rightB);
+  }
+
+  // 4. 4~10행: 학과별 데이터 행 스타일
+  for (let r = 4; r <= 10; r++) {
+    const row = sheet.getRow(r);
+    row.height = 28;
+    const isAlt = r % 2 === 1;
+    const baseBg = isAlt ? 'FFF8FAFC' : 'FFFFFFFF';
+
+    for (let c = 1; c <= lastColNum; c++) {
+      const cell = row.getCell(c);
+      const isEmphasizedCol = c === 1 || c === 2 || c === 6 || c >= totalColNum;
+      let cellBg = baseBg;
+      if (c === 2 || c === 6) {
+        cellBg = 'FFEFF6FF';
+      } else if (c === totalColNum) {
+        cellBg = 'FFF0F9FF';
+      } else if (c > totalColNum) {
+        cellBg = isAlt ? 'FFF8FAFC' : 'FFFAFDFF';
+      }
+
+      const leftB = c === 1 || c === 3 || c === 7 || c === totalColNum ? medSlateBorder : thinSlateBorder;
+      const rightB = c === lastColNum ? medSlateBorder : thinSlateBorder;
+
+      cell.font = {
+        name: fontName,
+        size: 10,
+        bold: isEmphasizedCol,
+        color: { argb: c === 1 ? 'FF0F172A' : 'FF334155' },
+      };
+      cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: cellBg } };
+      cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: c === 1 };
+      cell.border = makeGridBorder(thinSlateBorder, thinSlateBorder, leftB, rightB);
+
+      if (c >= 2 && c <= totalColNum) {
+        cell.numFmt = '#,##0';
+      } else if (c > totalColNum) {
+        cell.numFmt = '0.00';
+      }
+    }
+  }
+
+  // 5. 11행: 계(합계) 행 스타일
+  const totalRow = sheet.getRow(11);
+  totalRow.height = 32;
+  for (let c = 1; c <= lastColNum; c++) {
+    const cell = totalRow.getCell(c);
+    const isHighlight = c === 6 || c === totalColNum;
+    const leftB = c === 1 || c === 3 || c === 7 || c === totalColNum ? medSlateBorder : thinSlateBorder;
+    const rightB = c === lastColNum ? medSlateBorder : thinSlateBorder;
+
+    cell.font = { name: fontName, size: 10, bold: true, color: { argb: 'FF0F172A' } };
+    cell.fill = {
+      type: 'pattern',
+      pattern: 'solid',
+      fgColor: { argb: isHighlight ? 'FFC7D2FE' : 'FFE0E7FF' },
+    };
+    cell.alignment = { horizontal: 'center', vertical: 'middle' };
+    cell.border = makeGridBorder(headerBottomBorder, medSlateBorder, leftB, rightB);
+
+    if (c >= 2 && c <= totalColNum) {
+      cell.numFmt = '#,##0';
+    } else if (c > totalColNum) {
+      cell.numFmt = '0.00';
+    }
+  }
+
+  // 6. 13~14행: 하단 요약 박스 (표 우측 하단 lastColNum-3 ~ lastColNum 정렬) 스타일 정리
+  const summaryLabelStart = lastColNum - 3;
+  const summaryLabelEnd = lastColNum - 2;
+  const summaryValStart = lastColNum - 1;
+  const summaryValEnd = lastColNum;
+
+  for (const r of [13, 14]) {
+    const row = sheet.getRow(r);
+    row.height = 28;
+    for (let c = summaryLabelStart; c <= summaryValEnd; c++) {
+      const cell = row.getCell(c);
+      const isLabel = c <= summaryLabelEnd;
+
+      cell.font = {
+        name: fontName,
+        size: 11,
+        bold: true,
+        color: { argb: isLabel ? 'FF1E293B' : 'FF3730A3' },
+      };
+      cell.fill = {
+        type: 'pattern',
+        pattern: 'solid',
+        fgColor: { argb: isLabel ? 'FFF1F5F9' : 'FFEEF2FF' },
+      };
+      cell.alignment = { horizontal: 'center', vertical: 'middle' };
+      cell.border = makeGridBorder(
+        r === 13 ? medSlateBorder : thinSlateBorder,
+        r === 14 ? medSlateBorder : thinSlateBorder,
+        c === summaryLabelStart ? medSlateBorder : c === summaryValStart ? thinSlateBorder : undefined,
+        c === summaryValEnd ? medSlateBorder : c === summaryLabelEnd ? thinSlateBorder : undefined
+      );
+      if (!isLabel) {
+        cell.numFmt = '0.00"%"';
+      }
     }
   }
 }
@@ -469,30 +682,51 @@ export async function GET(request: NextRequest) {
         totalRow.getCell(totalColNum + 4).value = 0;
       }
 
-      // U13, U14 병합 영역 요약 정보 수식 연동
-      const awColLetter = targetSheet.getColumn(totalColNum + 1).letter;
-      const ayColLetter = targetSheet.getColumn(totalColNum + 3).letter; // 자격증 취득비율 열 연동
-      targetSheet.getCell('AB13').value = { formula: `${awColLetter}11` };
-      targetSheet.getCell('AB14').value = { formula: `${ayColLetter}11` };
-
-      // 기능사 제외 취득률 컬럼은 숨기지 않고 노출함
-      // targetSheet.getColumn(totalColNum + 2).hidden = true;
-
-      // used area(totalColNum+4) 이후 잔여 열의 값·스타일 완전 제거
-      // copyWorksheet가 복사한 템플릿의 색상/테두리가 남아 빈 색칸으로 보이는 문제 방지
-      for (let col = totalColNum + 5; col <= aggressiveClearTo + 10; col++) {
-        for (let rowNum = 1; rowNum <= 20; rowNum++) {
-          // 요약 정보 영역(Row 13-14의 Col 21-26, Col 28-38)은 제외하고 클리어
-          const isSummaryLabel = (rowNum === 13 || rowNum === 14) && (col >= 21 && col <= 26);
-          const isSummaryValue = (rowNum === 13 || rowNum === 14) && (col >= 28 && col <= 38);
-          if (isSummaryLabel || isSummaryValue) {
-            continue;
-          }
+      // 13~14행: 템플릿의 기존 요약 영역(U13:AL14 등) 잔여 값·스타일 완전 초기화
+      for (let col = 1; col <= aggressiveClearTo + 10; col++) {
+        for (const rowNum of [12, 13, 14, 15]) {
           const cell = targetSheet.getRow(rowNum).getCell(col);
           cell.value = null;
           try { cell.style = {}; } catch (_) { /* 스타일 초기화 실패 무시 */ }
         }
       }
+
+      // used area(totalColNum+4) 이후 잔여 열의 값·스타일 완전 제거
+      for (let col = totalColNum + 5; col <= aggressiveClearTo + 10; col++) {
+        for (let rowNum = 1; rowNum <= 20; rowNum++) {
+          const cell = targetSheet.getRow(rowNum).getCell(col);
+          cell.value = null;
+          try { cell.style = {}; } catch (_) { /* 스타일 초기화 실패 무시 */ }
+        }
+      }
+
+      // 표 우측 하단(13~14행, 마지막 4열)에 요약 박스 병합 및 수식 연동
+      const lastColNum = totalColNum + 4;
+      const summaryLabelStartCol = lastColNum - 3;
+      const summaryLabelEndCol = lastColNum - 2;
+      const summaryValStartCol = lastColNum - 1;
+      const summaryValEndCol = lastColNum;
+
+      const sLabelStartLetter = targetSheet.getColumn(summaryLabelStartCol).letter;
+      const sLabelEndLetter = targetSheet.getColumn(summaryLabelEndCol).letter;
+      const sValStartLetter = targetSheet.getColumn(summaryValStartCol).letter;
+      const sValEndLetter = targetSheet.getColumn(summaryValEndCol).letter;
+
+      try { targetSheet.mergeCells(`${sLabelStartLetter}13:${sLabelEndLetter}13`); } catch (_) {}
+      try { targetSheet.mergeCells(`${sValStartLetter}13:${sValEndLetter}13`); } catch (_) {}
+      try { targetSheet.mergeCells(`${sLabelStartLetter}14:${sLabelEndLetter}14`); } catch (_) {}
+      try { targetSheet.mergeCells(`${sValStartLetter}14:${sValEndLetter}14`); } catch (_) {}
+
+      const awColLetter = targetSheet.getColumn(totalColNum + 1).letter;
+      const ayColLetter = targetSheet.getColumn(totalColNum + 3).letter; // 자격증 취득비율 열 연동
+
+      targetSheet.getRow(13).getCell(summaryLabelStartCol).value = '자격증 취득률';
+      targetSheet.getRow(13).getCell(summaryValStartCol).value = { formula: `${awColLetter}11` };
+      targetSheet.getRow(14).getCell(summaryLabelStartCol).value = '자격증 취득비율';
+      targetSheet.getRow(14).getCell(summaryValStartCol).value = { formula: `${ayColLetter}11` };
+
+      // 시트 전체에 정돈된 배경·테두리·폰트·숫자 서식 일괄 적용
+      applyCleanReportStyling(targetSheet, totalColNum);
     }
 
     // 원본 템플릿의 소스 시트 및 임시 시트 삭제
@@ -502,13 +736,39 @@ export async function GET(request: NextRequest) {
       workbook.removeWorksheet('VXXXXX');
     }
 
+    // 엑셀을 열었을 때 3학년 시트가 기본 포커스(활성 탭)되도록 설정
+    const thirdGradeIdx = workbook.worksheets.findIndex(ws => ws.name.endsWith('3학년'));
+    if (thirdGradeIdx >= 0) {
+      workbook.views = [
+        {
+          x: 0,
+          y: 0,
+          width: 10000,
+          height: 20000,
+          firstSheet: 0,
+          activeTab: thirdGradeIdx,
+          visibility: 'visible',
+        },
+      ];
+    }
+
     // 버퍼로 쓰고 파일 응답 전달
     const buffer = await workbook.xlsx.writeBuffer();
-    
+    const kstDateStr = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'Asia/Seoul',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    })
+      .format(new Date())
+      .replace(/-/g, '');
+    const fileName = `${ay}학년도_자격증_취득현황_${kstDateStr}.xlsx`;
+    const encodedFileName = encodeURIComponent(fileName);
+
     return new NextResponse(buffer, {
       headers: {
         'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-        'Content-Disposition': `attachment; filename="${ay}_grade_certificate_status.xlsx"`,
+        'Content-Disposition': `attachment; filename="${ay}_certificate_status_${kstDateStr}.xlsx"; filename*=UTF-8''${encodedFileName}`,
       },
     });
 

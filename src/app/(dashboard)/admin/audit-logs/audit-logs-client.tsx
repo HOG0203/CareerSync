@@ -19,8 +19,13 @@ import { cn } from '@/lib/utils';
 
 interface AuditLogsClientProps {
   logs: AuditLogEntry[];
+  totalCount: number;
+  totalAllCount: number;
+  typeCounts: Record<string, number>;
   currentType: string;
   currentSearch: string;
+  currentPage: number;
+  pageSize: number;
 }
 
 const ACTION_TYPE_CONFIG: Record<string, { label: string; color: string }> = {
@@ -103,13 +108,56 @@ export function formatTargetName(targetName?: string): string {
     .replace(/dashboard/g, '대시보드');
 }
 
-export function AuditLogsClient({ logs, currentType, currentSearch }: AuditLogsClientProps) {
+export function AuditLogsClient({
+  logs,
+  totalCount,
+  totalAllCount,
+  typeCounts,
+  currentType,
+  currentSearch,
+  currentPage,
+  pageSize,
+}: AuditLogsClientProps) {
   const [search, setSearch] = React.useState(currentSearch);
-  const [activeType, setActiveType] = React.useState(currentType);
   const [selectedLog, setSelectedLog] = React.useState<AuditLogEntry | null>(null);
   const [isRefreshing, setIsRefreshing] = React.useState(false);
+  const [isPending, startTransition] = React.useTransition();
   const router = useRouter();
   const pathname = usePathname();
+
+  React.useEffect(() => {
+    setSearch(currentSearch);
+  }, [currentSearch]);
+
+  const navigateWithParams = React.useCallback(
+    (updates: { type?: string; search?: string; page?: number; pageSize?: number }) => {
+      const nextType = updates.type !== undefined ? updates.type : currentType;
+      const nextSearch = updates.search !== undefined ? updates.search : search;
+      const nextPage = updates.page !== undefined ? updates.page : currentPage;
+      const nextPageSize = updates.pageSize !== undefined ? updates.pageSize : pageSize;
+
+      const params = new URLSearchParams();
+      if (nextType && nextType !== 'all') params.set('type', nextType);
+      if (nextSearch.trim() !== '') params.set('search', nextSearch.trim());
+      if (nextPage > 1) params.set('page', String(nextPage));
+      if (nextPageSize !== 50) params.set('pageSize', String(nextPageSize));
+
+      const qs = params.toString();
+      startTransition(() => {
+        router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+      });
+    },
+    [currentType, search, currentPage, pageSize, pathname, router]
+  );
+
+  // 검색어 입력 디바운스 (300ms)
+  React.useEffect(() => {
+    if (search.trim() === currentSearch.trim()) return;
+    const timer = setTimeout(() => {
+      navigateWithParams({ search, page: 1 });
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [search, currentSearch, navigateWithParams]);
 
   const handleRefresh = () => {
     setIsRefreshing(true);
@@ -119,68 +167,28 @@ export function AuditLogsClient({ logs, currentType, currentSearch }: AuditLogsC
     }, 600);
   };
 
-  // 각 유형별 개수 집계 (0ms 메모이제이션)
-  const typeCounts = React.useMemo(() => {
-    const counts: Record<string, number> = { all: logs.length };
-    logs.forEach(l => {
-      counts[l.action_type] = (counts[l.action_type] || 0) + 1;
-    });
-    return counts;
-  }, [logs]);
-
-  const [currentPage, setCurrentPage] = React.useState(1);
-  const [pageSize, setPageSize] = React.useState(50);
-
-  // 브라우저 0ms 메모이제이션 클라이언트 필터링
-  const filteredLogs = React.useMemo(() => {
-    let list = logs;
-    if (activeType && activeType !== 'all') {
-      list = list.filter(l => l.action_type === activeType);
-    }
-    if (search && search.trim() !== '') {
-      const q = search.toLowerCase().trim();
-      list = list.filter(l =>
-        (l.actor_name || '').toLowerCase().includes(q) ||
-        formatTargetName(l.target_name || '').toLowerCase().includes(q) ||
-        (l.target_name || '').toLowerCase().includes(q) ||
-        JSON.stringify(l.details || '').toLowerCase().includes(q)
-      );
-    }
-    return list;
-  }, [logs, activeType, search]);
-
-  const totalItems = filteredLogs.length;
+  const activeType = currentType;
+  const totalItems = totalCount;
   const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
   const safeCurrentPage = Math.min(currentPage, totalPages);
   const startIndex = (safeCurrentPage - 1) * pageSize;
-  const endIndex = Math.min(startIndex + pageSize, totalItems);
-
-  const paginatedLogs = React.useMemo(() => {
-    return filteredLogs.slice(startIndex, endIndex);
-  }, [filteredLogs, startIndex, endIndex]);
+  const endIndex = Math.min(startIndex + logs.length, totalItems);
+  const paginatedLogs = logs;
 
   const handleTypeChange = (type: string) => {
-    setActiveType(type);
-    setCurrentPage(1);
-    const params = new URLSearchParams(window.location.search);
-    if (type !== 'all') {
-      params.set('type', type);
-    } else {
-      params.delete('type');
-    }
-    router.replace(`${pathname}?${params.toString()}`, { scroll: false });
+    navigateWithParams({ type, page: 1 });
   };
 
   const handleSearchChange = (val: string) => {
     setSearch(val);
-    setCurrentPage(1);
-    const params = new URLSearchParams(window.location.search);
-    if (val.trim() !== '') {
-      params.set('search', val);
-    } else {
-      params.delete('search');
-    }
-    router.replace(`${pathname}?${params.toString()}`, { scroll: false });
+  };
+
+  const handlePageChange = (nextPage: number) => {
+    navigateWithParams({ page: nextPage });
+  };
+
+  const handlePageSizeChange = (nextSize: number) => {
+    navigateWithParams({ pageSize: nextSize, page: 1 });
   };
 
   const formatDate = (isoString: string) => {
@@ -264,7 +272,7 @@ export function AuditLogsClient({ logs, currentType, currentSearch }: AuditLogsC
               작업 기록 목록
             </CardTitle>
             <CardDescription className="text-xs text-slate-500 mt-0.5">
-              시스템 주요 작업 이력입니다. (필터링: {filteredLogs.length}건 / 전체 {logs.length}건)
+              시스템 주요 작업 이력입니다. (필터링: {totalCount.toLocaleString()}건 / 전체 {totalAllCount.toLocaleString()}건)
             </CardDescription>
           </div>
           <Button
@@ -272,15 +280,15 @@ export function AuditLogsClient({ logs, currentType, currentSearch }: AuditLogsC
             variant="outline"
             size="sm"
             onClick={handleRefresh}
-            disabled={isRefreshing}
+            disabled={isRefreshing || isPending}
             className="h-8 px-2.5 text-xs font-bold text-slate-700 border-slate-200 hover:bg-slate-50 rounded-lg shadow-2xs transition-all"
           >
-            <RotateCcw className={cn("h-3.5 w-3.5 mr-1 text-slate-500", isRefreshing && "animate-spin text-indigo-600")} />
+            <RotateCcw className={cn("h-3.5 w-3.5 mr-1 text-slate-500", (isRefreshing || isPending) && "animate-spin text-indigo-600")} />
             새로고침
           </Button>
         </CardHeader>
         <CardContent className="p-0">
-          {filteredLogs.length === 0 ? (
+          {logs.length === 0 ? (
             <div className="flex flex-col items-center justify-center py-16 text-slate-400">
               <History className="h-10 w-10 text-slate-300 mb-2" />
               <p className="text-xs font-medium">기록된 작업 이력이 없습니다.</p>
@@ -416,10 +424,7 @@ export function AuditLogsClient({ logs, currentType, currentSearch }: AuditLogsC
                 <div className="flex items-center gap-2">
                   <select
                     value={pageSize}
-                    onChange={(e) => {
-                      setPageSize(Number(e.target.value));
-                      setCurrentPage(1);
-                    }}
+                    onChange={(e) => handlePageSizeChange(Number(e.target.value))}
                     className="h-8 px-2 rounded-lg border border-slate-200 bg-white font-medium text-slate-700 cursor-pointer focus:outline-none focus:ring-1 focus:ring-indigo-500 shadow-2xs"
                   >
                     <option value={25}>25개씩 보기</option>
@@ -438,8 +443,8 @@ export function AuditLogsClient({ logs, currentType, currentSearch }: AuditLogsC
                     <Button
                       size="sm"
                       variant="outline"
-                      disabled={safeCurrentPage <= 1}
-                      onClick={() => setCurrentPage(1)}
+                      disabled={safeCurrentPage <= 1 || isPending}
+                      onClick={() => handlePageChange(1)}
                       className="h-8 px-2.5 text-xs rounded-lg border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-40"
                     >
                       처음
@@ -447,8 +452,8 @@ export function AuditLogsClient({ logs, currentType, currentSearch }: AuditLogsC
                     <Button
                       size="sm"
                       variant="outline"
-                      disabled={safeCurrentPage <= 1}
-                      onClick={() => setCurrentPage(p => Math.max(1, p - 1))}
+                      disabled={safeCurrentPage <= 1 || isPending}
+                      onClick={() => handlePageChange(Math.max(1, safeCurrentPage - 1))}
                       className="h-8 px-2.5 text-xs rounded-lg border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-40"
                     >
                       이전
@@ -465,7 +470,8 @@ export function AuditLogsClient({ logs, currentType, currentSearch }: AuditLogsC
                               <Button
                                 size="sm"
                                 variant={safeCurrentPage === p ? 'default' : 'outline'}
-                                onClick={() => setCurrentPage(p)}
+                                disabled={isPending}
+                                onClick={() => handlePageChange(p)}
                                 className={cn(
                                   "h-8 min-w-[32px] px-2 text-xs font-bold rounded-lg transition-all",
                                   safeCurrentPage === p 
@@ -483,8 +489,8 @@ export function AuditLogsClient({ logs, currentType, currentSearch }: AuditLogsC
                     <Button
                       size="sm"
                       variant="outline"
-                      disabled={safeCurrentPage >= totalPages}
-                      onClick={() => setCurrentPage(p => Math.min(totalPages, p + 1))}
+                      disabled={safeCurrentPage >= totalPages || isPending}
+                      onClick={() => handlePageChange(Math.min(totalPages, safeCurrentPage + 1))}
                       className="h-8 px-2.5 text-xs rounded-lg border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-40"
                     >
                       다음
@@ -492,8 +498,8 @@ export function AuditLogsClient({ logs, currentType, currentSearch }: AuditLogsC
                     <Button
                       size="sm"
                       variant="outline"
-                      disabled={safeCurrentPage >= totalPages}
-                      onClick={() => setCurrentPage(totalPages)}
+                      disabled={safeCurrentPage >= totalPages || isPending}
+                      onClick={() => handlePageChange(totalPages)}
                       className="h-8 px-2.5 text-xs rounded-lg border-slate-200 bg-white hover:bg-slate-100 disabled:opacity-40"
                     >
                       끝

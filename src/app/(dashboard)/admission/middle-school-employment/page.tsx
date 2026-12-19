@@ -27,14 +27,13 @@ export default async function MiddleSchoolEmploymentPage() {
     redirect('/login');
   }
 
-  // 학생 계정 접근 제한
-  if (userProfile.role === 'student') {
-    redirect('/dashboard');
-  }
-
-  // 개별 커스텀 권한이 지정된 경우 확인
+  // 관리자(admin)이거나 사용자 관리에서 명시적 권한을 부여받은 교직원만 접근 허용
+  const isAdmin = userProfile.role === 'admin';
   const userPerms = permMap[userProfile.id];
-  if (Array.isArray(userPerms) && !userPerms.includes('/admission/middle-school-employment')) {
+  const hasExplicitPerm = Boolean(
+    Array.isArray(userPerms) && userPerms.includes('/admission/middle-school-employment')
+  );
+  if (!isAdmin && !hasExplicitPerm) {
     redirect('/dashboard');
   }
 

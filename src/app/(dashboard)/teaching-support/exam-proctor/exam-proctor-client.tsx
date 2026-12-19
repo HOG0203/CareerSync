@@ -247,6 +247,25 @@ export function ExamProctorClient({
   const [newExtraStaffSubOnly, setNewExtraStaffSubOnly] = React.useState(true);
   const [showHallPoolPicker, setShowHallPoolPicker] = React.useState(false);
 
+  // 미저장 변경사항(Dirty) 추적
+  const [savedSnapshot, setSavedSnapshot] = React.useState<string>(() =>
+    activePlan ? JSON.stringify(activePlan) : ''
+  );
+  const isDirty = React.useMemo(() => {
+    if (!activePlan) return false;
+    return JSON.stringify(activePlan) !== savedSnapshot;
+  }, [activePlan, savedSnapshot]);
+
+  React.useEffect(() => {
+    if (!isDirty) return;
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [isDirty]);
+
   React.useEffect(() => {
     if (!activePlan) return;
     const days = activePlan.config.daySchedules;
@@ -259,11 +278,19 @@ export function ExamProctorClient({
   }, [activePlan, mapDate, mapPeriod]);
 
   const handleSelectExam = (examId: string) => {
+    if (examId === selectedExamId) return;
+    if (
+      isDirty &&
+      !confirm('저장하지 않은 변경사항이 있습니다. 저장하지 않고 다른 시험으로 이동할까요?')
+    ) {
+      return;
+    }
     setSelectedExamId(examId);
     setSelectedDateFilter('all');
     setHighlightedTeacher(null);
     const next = buildPlanForExam(examId, plans);
     setActivePlan(next);
+    setSavedSnapshot(next ? JSON.stringify(next) : '');
     if (next?.config.daySchedules[0]) {
       setMapDate(next.config.daySchedules[0].date);
       setMapPeriod(next.config.daySchedules[0].activePeriods[0] || 1);
@@ -271,6 +298,12 @@ export function ExamProctorClient({
   };
 
   const handleCreateCustomExam = () => {
+    if (
+      isDirty &&
+      !confirm('저장하지 않은 변경사항이 있습니다. 저장하지 않고 새 시험 일정을 만들까요?')
+    ) {
+      return;
+    }
     const now = new Date();
     const y = now.getFullYear();
     const m = String(now.getMonth() + 1).padStart(2, '0');
@@ -480,13 +513,19 @@ export function ExamProctorClient({
     });
   };
 
-  const handleSavePlan = async (overridePlan?: ExamProctorPlan) => {
+  const handleSavePlan = async (overridePlan?: ExamProctorPlan, forceOverwrite = false) => {
     const target = overridePlan || activePlan;
     if (!target) return;
     setIsSaving(true);
     try {
-      const res = await saveExamProctorPlanAction(target);
+      const res = await saveExamProctorPlanAction(target, { forceOverwrite });
       if (!res.success || !res.data) {
+        if (res.conflict) {
+          if (confirm(`${res.error}\n\n현재 화면의 내용으로 덮어쓰시겠습니까?`)) {
+            await handleSavePlan(target, true);
+            return;
+          }
+        }
         toast({
           variant: 'destructive',
           title: '저장 실패',
@@ -496,7 +535,12 @@ export function ExamProctorClient({
       }
       setPlans(res.data);
       const refreshed = res.data.find((p) => p.examId === target.examId);
-      if (refreshed) setActivePlan(refreshed);
+      if (refreshed) {
+        setActivePlan(refreshed);
+        setSavedSnapshot(JSON.stringify(refreshed));
+      } else {
+        setSavedSnapshot(JSON.stringify(target));
+      }
       toast({ title: '시험감독 시간표가 저장되었습니다.' });
     } finally {
       setIsSaving(false);
@@ -511,7 +555,9 @@ export function ExamProctorClient({
       setPlans(res.data);
       const nextId = res.data[0]?.examId || calendarExams[0]?.id || '';
       setSelectedExamId(nextId);
-      setActivePlan(nextId ? buildPlanForExam(nextId, res.data) : null);
+      const nextPlan = nextId ? buildPlanForExam(nextId, res.data) : null;
+      setActivePlan(nextPlan);
+      setSavedSnapshot(nextPlan ? JSON.stringify(nextPlan) : '');
       toast({ title: '삭제되었습니다.' });
     }
   };
@@ -1578,14 +1624,22 @@ export function ExamProctorClient({
                 size="sm"
                 disabled={isSaving}
                 onClick={() => handleSavePlan()}
-                className="h-8 sm:h-9 px-3 rounded-xl text-xs font-bold gap-1.5 bg-slate-900 hover:bg-slate-800 text-white"
+                className={cn(
+                  "h-8 sm:h-9 px-3 rounded-xl text-xs font-bold gap-1.5 text-white",
+                  isDirty ? "bg-indigo-600 hover:bg-indigo-700" : "bg-slate-900 hover:bg-slate-800"
+                )}
               >
                 {isSaving ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
                 ) : (
                   <Save className="h-3.5 w-3.5" />
                 )}
-                저장
+                <span>저장</span>
+                {isDirty && (
+                  <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-amber-300 text-slate-900 font-black">
+                    미저장
+                  </span>
+                )}
               </Button>
               <Button
                 type="button"

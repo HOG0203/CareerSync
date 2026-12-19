@@ -526,6 +526,10 @@ export async function changeStudentPassword(formData: FormData) {
 
   // 3. 학생 계정 메타데이터에 커스텀 비밀번호 설정 여부 및 변경일시 기록
   let targetStudentId = (user.user_metadata?.student_id as string) || null;
+  let resolvedStudentName =
+    (user.user_metadata?.student_name as string) ||
+    (user.user_metadata?.full_name as string) ||
+    '';
 
   const { data: profile } = await supabaseAdmin
     .from('profiles')
@@ -533,16 +537,25 @@ export async function changeStudentPassword(formData: FormData) {
     .eq('id', user.id)
     .maybeSingle();
 
+  if (profile?.full_name) {
+    resolvedStudentName = profile.full_name;
+  }
+
   if (!targetStudentId) {
     const rawUsername = profile?.username || user.user_metadata?.username || '';
     if (rawUsername.startsWith('std_')) {
       const parsedId = rawUsername.replace('std_', '');
       const { data: stdMatch } = await supabaseAdmin
         .from('students')
-        .select('id')
+        .select('id, student_name')
         .or(`student_id.eq.${parsedId},id.ilike.${parsedId}%`)
         .maybeSingle();
-      if (stdMatch) targetStudentId = stdMatch.id;
+      if (stdMatch) {
+        targetStudentId = stdMatch.id;
+        if (!resolvedStudentName && stdMatch.student_name) {
+          resolvedStudentName = stdMatch.student_name;
+        }
+      }
     }
   }
 
@@ -550,11 +563,23 @@ export async function changeStudentPassword(formData: FormData) {
     // 이름 및 학적 정보로 정밀 매칭
     const { data: matched } = await supabaseAdmin
       .from('students')
-      .select('id')
-      .eq('student_name', profile?.full_name || user.user_metadata?.full_name || '')
+      .select('id, student_name')
+      .eq('student_name', resolvedStudentName)
       .limit(1);
     if (matched && matched.length > 0) {
       targetStudentId = matched[0].id;
+      if (!resolvedStudentName && matched[0].student_name) {
+        resolvedStudentName = matched[0].student_name;
+      }
+    }
+  } else if (!resolvedStudentName) {
+    const { data: stdRow } = await supabaseAdmin
+      .from('students')
+      .select('student_name')
+      .eq('id', targetStudentId)
+      .maybeSingle();
+    if (stdRow?.student_name) {
+      resolvedStudentName = stdRow.student_name;
     }
   }
 
@@ -573,12 +598,14 @@ export async function changeStudentPassword(formData: FormData) {
   try {
     const { logAuditAction } = await import('@/lib/audit-logger')
     await logAuditAction({
-      actor_name: `${profile?.full_name || '학생'} (본인)`,
+      actor_name: `${resolvedStudentName || '학생'} (학생)`,
       action_type: 'PASSWORD_RESET',
       target_name: `학생 본인 비밀번호 변경`,
       details: {
         user_id: user.id,
-        full_name: profile?.full_name,
+        student_id: targetStudentId,
+        student_name: resolvedStudentName || undefined,
+        full_name: resolvedStudentName || undefined,
         timestamp: new Date().toISOString(),
       }
     })

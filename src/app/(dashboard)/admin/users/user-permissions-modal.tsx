@@ -21,7 +21,6 @@ import {
   Award, 
   Settings,
   BookOpen,
-  School,
   Loader2,
   Info
 } from 'lucide-react';
@@ -32,41 +31,23 @@ import { useRouter } from 'next/navigation';
 
 export const ALL_SYSTEM_MENU_GROUPS = [
   {
-    group: '취업진로관리',
+    group: '취업 · 현장실습',
     icon: Briefcase,
     color: 'text-indigo-600',
     items: [
       { href: '/employment-status', label: '취업진로현황', description: '전교생 취업/진학/진로 현황 종합 시트' },
-      { href: '/field-training', label: '현장실습현황', description: '3학년 현장실습 및 도제 파견 현황' },
-      { href: '/company-info', label: '업체정보', description: '협약/실습/취업 기업체 및 구인 관리' },
       { href: '/students', label: '취업상세데이터', description: '학생별 상세 취업 데이터 스프레드시트' },
+      { href: '/company-info', label: '업체정보', description: '협약/실습/취업 기업체 및 구인 관리' },
+      { href: '/field-training', label: '현장실습현황', description: '3학년 현장실습 및 도제 파견 현황' },
+      { href: '/teaching-support/patrol-report', label: '순회지도 결과보고서', description: '서식 9 현장실습 순회지도 결과보고서 자동 작성 및 A4 출력' },
       { href: '/labor-education', label: '노동인권교육', description: '노동인권교육 이수 현황 그리드' },
       { href: '/employment/grade', label: '내신등급 계산', description: '맞춤형 내신등급 산출 및 기업별 지원자 선별' },
       { href: '/employment/recommendation', label: '추천/선발', description: 'NCS, 성적, 인증점수, 면접 종합 추천 대상자 심사' },
-    ],
-  },
-  {
-    group: '교수학습지원',
-    icon: BookOpen,
-    color: 'text-blue-600',
-    items: [
-      { href: '/teaching-support/weekly-activities', label: '주간교육활동', description: '부서별 주간교육활동 작성, 통합 열람 및 PDF 출력' },
-      { href: '/teaching-support/timetable', label: '시간표 조회/관리', description: '전체/학급/교사별 주간 시간표 조회 및 관리' },
-      { href: '/teaching-support/substitute', label: '결보강 처리', description: '대화형 결보강 배정, 교환 및 보강 신청/발급' },
-      { href: '/teaching-support/travel-expense', label: '여비정산신청', description: '출장 여비 정산 신청서 [별지 제3호서식] 작성 및 A4 공문서 출력' },
-      { href: '/teaching-support/patrol-report', label: '순회지도 결과보고서', description: '서식 9 현장실습 순회지도 결과보고서 자동 작성 및 A4 출력' },
-    ],
-  },
-  {
-    group: '입학지원',
-    icon: School,
-    color: 'text-teal-600',
-    items: [
       { href: '/admission/middle-school-employment', label: '중학교별취업현황', description: '출신 중학교별 취업처 현황 및 입학성적 조회·관리' },
     ],
   },
   {
-    group: '학생 및 생활지도',
+    group: '학생 · 학반 관리',
     icon: GraduationCap,
     color: 'text-emerald-600',
     items: [
@@ -86,6 +67,18 @@ export const ALL_SYSTEM_MENU_GROUPS = [
       { href: '/admin/certification/attendance', label: '출결현황', description: '출결 일수 및 감점 현황' },
       { href: '/admin/certification/certificates', label: '자격증현황', description: '자격증 취득 데이터 현황' },
       { href: '/admin/certification/import', label: '엑셀 일괄 등록', description: '인증제 데이터 엑셀 업로드' },
+    ],
+  },
+  {
+    group: '교무 · 행정 지원',
+    icon: BookOpen,
+    color: 'text-blue-600',
+    items: [
+      { href: '/teaching-support/weekly-activities', label: '주간교육활동', description: '부서별 주간교육활동 작성, 통합 열람 및 PDF 출력' },
+      { href: '/teaching-support/timetable', label: '시간표 조회/관리', description: '전체/학급/교사별 주간 시간표 조회 및 관리' },
+      { href: '/teaching-support/substitute', label: '결보강 처리', description: '대화형 결보강 배정, 교환 및 보강 신청/발급' },
+      { href: '/teaching-support/exam-proctor', label: '시험감독', description: '지필평가 고사실·복도감독 배정 및 당일 공유' },
+      { href: '/teaching-support/travel-expense', label: '여비정산신청', description: '출장 여비 정산 신청서 [별지 제3호서식] 작성 및 A4 공문서 출력' },
     ],
   },
   {
@@ -110,11 +103,11 @@ export function getDefaultRoutesForUser(profile: any, subAdminList: string[] = [
       return ALL_SYSTEM_MENU_GROUPS.flatMap(g => g.items.map(i => i.href));
     }
     if (isSubAdmin) {
-      // 서브관리자는 기본 권한에서 '로그인 및 활동 이력', '작업 이력 관리'를 제외 (시스템 설정, 사용자 관리, 교수학습지원 등 포함)
+      // 서브관리자는 기본 권한에서 '로그인 및 활동 이력', '작업 이력 관리'를 제외 (시스템 설정, 사용자 관리, 추천/선발 등 포함)
       return ALL_SYSTEM_MENU_GROUPS.flatMap(g => g.items.map(i => i.href))
         .filter(href => href !== '/admin/login-history' && href !== '/admin/audit-logs');
     }
-    // 일반 관리자는 기본 권한에서 로그인 및 활동 이력, 작업 이력 관리, 시스템 설정 제외 (교수학습지원 등 포함)
+    // 일반 관리자는 기본 권한에서 로그인 및 활동 이력, 작업 이력 관리, 시스템 설정 제외 (내신등급 계산, 추천/선발 등 포함)
     return ALL_SYSTEM_MENU_GROUPS.flatMap(g => g.items.map(i => i.href))
       .filter(href => href !== '/admin/login-history' && href !== '/admin/audit-logs' && href !== '/admin/settings');
   }
@@ -140,8 +133,8 @@ export function getDefaultRoutesForUser(profile: any, subAdminList: string[] = [
     '/teaching-support/weekly-activities',
     '/teaching-support/timetable',
     '/teaching-support/substitute',
+    '/teaching-support/exam-proctor',
     '/teaching-support/travel-expense',
-    '/admission/middle-school-employment',
   ];
 
   if (isGrade3) {

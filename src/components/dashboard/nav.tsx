@@ -50,7 +50,6 @@ import {
   Car,
   Trophy,
   Calculator,
-  School,
   Building2,
   FileText
 } from 'lucide-react';
@@ -133,41 +132,24 @@ export default function Nav({
   // 교직원/관리자 그룹 기본 규칙
   const defaultStaffGroups = [
     {
-      title: "취업진로관리",
+      title: "취업 · 현장실습",
       icon: Briefcase,
       items: [
         { href: '/employment-status', label: '취업진로현황', icon: Grid3X3 },
         ...(canView3rdGradeDetailMenus ? [{ href: '/students', label: '취업상세데이터', icon: ClipboardList }] : []),
-        { href: '/field-training', label: '현장실습현황', icon: CalendarCheck },
         { href: '/company-info', label: '업체정보', icon: Factory },
+        { href: '/field-training', label: '현장실습현황', icon: CalendarCheck },
+        ...(canView3rdGradeDetailMenus ? [{ href: '/teaching-support/patrol-report', label: '순회지도 결과보고서', icon: FileText }] : []),
         ...(canView3rdGradeDetailMenus ? [{ href: '/labor-education', label: '노동인권교육', icon: ShieldAlert }] : []),
         ...(isAdmin ? [
           { href: '/employment/grade', label: '내신등급 계산', icon: Calculator },
           { href: '/employment/recommendation', label: '추천/선발', icon: Trophy },
+          { href: '/admission/middle-school-employment', label: '중학교별취업현황', icon: Building2 },
         ] : []),
       ]
     },
     {
-      title: "교수학습지원",
-      icon: BookOpen,
-      items: [
-        { href: '/teaching-support/weekly-activities', label: '주간교육활동', icon: ClipboardList },
-        { href: '/teaching-support/timetable', label: '시간표 조회/관리', icon: CalendarDays },
-        { href: '/teaching-support/substitute', label: '결보강 처리', icon: ArrowLeftRight },
-        { href: '/teaching-support/exam-proctor', label: '시험감독', icon: ClipboardList },
-        { href: '/teaching-support/travel-expense', label: '여비정산신청', icon: Car },
-        ...(canView3rdGradeDetailMenus ? [{ href: '/teaching-support/patrol-report', label: '순회지도 결과보고서', icon: FileText }] : []),
-      ]
-    },
-    {
-      title: "입학지원",
-      icon: School,
-      items: [
-        { href: '/admission/middle-school-employment', label: '중학교별취업현황', icon: Building2 },
-      ]
-    },
-    {
-      title: "학생 및 생활지도",
+      title: "학생 · 학반 관리",
       icon: GraduationCap,
       items: [
         ...((isAdmin || isHomeroomTeacher) ? [{ href: '/class-management', label: '학반 관리', icon: BookUser }] : []),
@@ -185,6 +167,17 @@ export default function Nav({
         { href: '/admin/certification/attendance', label: '출결현황', icon: CalendarCheck },
         { href: '/admin/certification/certificates', label: '자격증현황', icon: FileCheck },
         { href: '/admin/certification/import', label: '엑셀 일괄 등록', icon: UploadCloud },
+      ]
+    },
+    {
+      title: "교무 · 행정 지원",
+      icon: BookOpen,
+      items: [
+        { href: '/teaching-support/weekly-activities', label: '주간교육활동', icon: ClipboardList },
+        { href: '/teaching-support/timetable', label: '시간표 조회/관리', icon: CalendarDays },
+        { href: '/teaching-support/substitute', label: '결보강 처리', icon: ArrowLeftRight },
+        { href: '/teaching-support/exam-proctor', label: '시험감독', icon: ClipboardList },
+        { href: '/teaching-support/travel-expense', label: '여비정산신청', icon: Car },
       ]
     },
     ...(isAdmin ? [
@@ -208,39 +201,22 @@ export default function Nav({
   // 전체 풀 (커스텀 권한 필터링용)
   const fullStaffGroups = [
     {
-      title: "취업진로관리",
+      title: "취업 · 현장실습",
       icon: Briefcase,
       items: [
         { href: '/employment-status', label: '취업진로현황', icon: Grid3X3 },
         { href: '/students', label: '취업상세데이터', icon: ClipboardList },
-        { href: '/field-training', label: '현장실습현황', icon: CalendarCheck },
         { href: '/company-info', label: '업체정보', icon: Factory },
+        { href: '/field-training', label: '현장실습현황', icon: CalendarCheck },
+        { href: '/teaching-support/patrol-report', label: '순회지도 결과보고서', icon: FileText },
         { href: '/labor-education', label: '노동인권교육', icon: ShieldAlert },
         { href: '/employment/grade', label: '내신등급 계산', icon: Calculator },
         { href: '/employment/recommendation', label: '추천/선발', icon: Trophy },
-      ]
-    },
-    {
-      title: "교수학습지원",
-      icon: BookOpen,
-      items: [
-        { href: '/teaching-support/weekly-activities', label: '주간교육활동', icon: ClipboardList },
-        { href: '/teaching-support/timetable', label: '시간표 조회/관리', icon: CalendarDays },
-        { href: '/teaching-support/substitute', label: '결보강 처리', icon: ArrowLeftRight },
-        { href: '/teaching-support/exam-proctor', label: '시험감독', icon: ClipboardList },
-        { href: '/teaching-support/travel-expense', label: '여비정산신청', icon: Car },
-        { href: '/teaching-support/patrol-report', label: '순회지도 결과보고서', icon: FileText },
-      ]
-    },
-    {
-      title: "입학지원",
-      icon: School,
-      items: [
         { href: '/admission/middle-school-employment', label: '중학교별취업현황', icon: Building2 },
       ]
     },
     {
-      title: "학생 및 생활지도",
+      title: "학생 · 학반 관리",
       icon: GraduationCap,
       items: [
         { href: '/class-management', label: '학반 관리', icon: BookUser },
@@ -258,6 +234,17 @@ export default function Nav({
         { href: '/admin/certification/attendance', label: '출결현황', icon: CalendarCheck },
         { href: '/admin/certification/certificates', label: '자격증현황', icon: FileCheck },
         { href: '/admin/certification/import', label: '엑셀 일괄 등록', icon: UploadCloud },
+      ]
+    },
+    {
+      title: "교무 · 행정 지원",
+      icon: BookOpen,
+      items: [
+        { href: '/teaching-support/weekly-activities', label: '주간교육활동', icon: ClipboardList },
+        { href: '/teaching-support/timetable', label: '시간표 조회/관리', icon: CalendarDays },
+        { href: '/teaching-support/substitute', label: '결보강 처리', icon: ArrowLeftRight },
+        { href: '/teaching-support/exam-proctor', label: '시험감독', icon: ClipboardList },
+        { href: '/teaching-support/travel-expense', label: '여비정산신청', icon: Car },
       ]
     },
     {

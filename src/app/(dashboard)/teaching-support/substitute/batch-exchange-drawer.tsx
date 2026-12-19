@@ -180,6 +180,7 @@ export function BatchExchangeDrawer({
   const [partnerTeacher, setPartnerTeacher] = React.useState<string>('');
   const [globalSubstituteTeacher, setGlobalSubstituteTeacher] = React.useState<string>('');
   const [partnerSearchQuery, setPartnerSearchQuery] = React.useState<string>('');
+  const [activeItemId, setActiveItemId] = React.useState<string | null>(null);
 
   // 개별 아이템 리스트 상태
   const [items, setItems] = React.useState<SubstituteItem[]>([]);
@@ -334,6 +335,7 @@ export function BatchExchangeDrawer({
       isSameDept: boolean;
       hasSameClassExp: boolean;
       availableCoverCount: number;
+      isFullCover: boolean;
       weeklyClassCount: number;
       score: number;
       hasExamWarning: boolean;
@@ -356,9 +358,8 @@ export function BatchExchangeDrawer({
         );
       }).length;
 
-      // 🌟 [핵심] 신청된 모든 교시에 수업/행사 충돌 없이 100% 공강인 교사만 추천!
-      // (단 1교시라도 수업불가/충돌이 있으면 추천 보강 교사 목록에서 완전히 배제)
-      if (availableCoverCount < items.length) return;
+      // 1교시라도 보강 가능하면 추천 후보에 포함 (100% 공강 교사 최우선 정렬)
+      if (availableCoverCount === 0) return;
 
       const hasExamWarning = items.some(it => {
         const spDay = getSpecialDaySchedule(it.sourceDate, calendarConfig);
@@ -399,8 +400,9 @@ export function BatchExchangeDrawer({
 
       const hasSameClassExp = sameClassSlots > 0;
 
+      const isFullCover = availableCoverCount === items.length;
       let score = availableCoverCount * 100;
-      if (availableCoverCount === items.length) score += 200; // 전 교시 가능 시 가산점
+      if (isFullCover) score += 200; // 전 교시 가능 시 가산점
       if (isSameSubject) score += 500; // [규정 최우선] 동교과 교사 대폭 가산점!
       else if (isSameDept) score += 150;
       if (hasSameClassExp) score += 50;
@@ -414,14 +416,16 @@ export function BatchExchangeDrawer({
         isSameDept,
         hasSameClassExp,
         availableCoverCount,
+        isFullCover,
         weeklyClassCount: weeklySlots,
         score,
         hasExamWarning,
       });
     });
 
-    // 1순위: 보강 가능 시간 많은 순 -> 2순위: 동교과 교사 우선 -> 3순위: 종합 스코어 높은 순
+    // 1순위: 전 교시 가능 여부 -> 2순위: 보강 가능 시간 많은 순 -> 3순위: 동교과 교사 우선 -> 4순위: 종합 스코어 높은 순
     return list.sort((a, b) => 
+      (b.isFullCover ? 1 : 0) - (a.isFullCover ? 1 : 0) ||
       b.availableCoverCount - a.availableCoverCount || 
       (b.isSameSubject ? 1 : 0) - (a.isSameSubject ? 1 : 0) || 
       b.score - a.score || 
@@ -451,26 +455,52 @@ export function BatchExchangeDrawer({
     }).length;
   }, [items, substituteTeacherSummary, globalSubstituteTeacher, timetableData, effectiveExistingApplications, calendarConfig]);
 
-  // 현재 선택된 보강 교사의 지필평가(시험감독 확인 필요) 경고 여부
+  // 현재 선택된 보강 교사들(개별 교사 포함)의 지필평가(시험감독 확인 필요) 경고 여부
   const selectedSubExamWarnings = React.useMemo(() => {
-    if (!substituteTeacherSummary || !globalSubstituteTeacher) return [];
-    const warnings: { date: string; period: number; examName: string }[] = [];
+    const warnings: { date: string; period: number; examName: string; teacherName: string }[] = [];
     items.forEach(it => {
+      const subName = it.substituteTeacher || globalSubstituteTeacher;
+      if (!subName) return;
+      const subTeacher = timetableData.teachers.find(t => t.teacherName === subName);
+      if (!subTeacher) return;
+
       const spDay = getSpecialDaySchedule(it.sourceDate, calendarConfig);
       const effDay = spDay ? spDay.targetDayOfWeek : (getDayOfWeekFromDate(it.sourceDate) || it.sourceDay);
       const effPeriod = spDay?.periodOverrides?.[it.sourcePeriod] ?? it.sourcePeriod;
-      const sl = substituteTeacherSummary.slots[`${effDay}_${effPeriod}`];
+      const sl = subTeacher.slots[`${effDay}_${effPeriod}`];
       const ex = getExamSlotInfo(it.sourceDate, it.sourcePeriod, sl?.classCode, calendarConfig);
       if (ex?.isExamRunning) {
-        warnings.push({ date: it.sourceDate, period: it.sourcePeriod, examName: ex.exam.name });
+        warnings.push({ date: it.sourceDate, period: it.sourcePeriod, examName: ex.exam.name, teacherName: subName });
       }
     });
     return warnings;
-  }, [items, substituteTeacherSummary, globalSubstituteTeacher, calendarConfig]);
+  }, [items, globalSubstituteTeacher, timetableData.teachers, calendarConfig]);
 
   const handleSelectSubstituteTeacher = (name: string) => {
     setGlobalSubstituteTeacher(name);
-    setItems(prev => prev.map(it => ({ ...it, type: 'substitute', substituteTeacher: name })));
+    setItems(prev => prev.map(it => {
+      const canCover = isTeacherFreeOnDateAndPeriod(
+        name,
+        it.sourceDate,
+        it.sourcePeriod,
+        timetableData,
+        effectiveExistingApplications,
+        undefined,
+        calendarConfig,
+        { allowExamPeriod: true }
+      );
+      if (canCover) {
+        return { ...it, type: 'substitute', substituteTeacher: name };
+      }
+      // 해당 교시에 이미 다른 유효 교사가 배정되어 있으면 유지, 아니면 비움
+      return it.substituteTeacher === name ? { ...it, type: 'substitute', substituteTeacher: '' } : { ...it, type: 'substitute' };
+    }));
+  };
+
+  const handleSelectItemSubstituteTeacher = (itemId: string, teacherName: string) => {
+    setItems(prev => prev.map(it =>
+      it.id === itemId ? { ...it, type: 'substitute', substituteTeacher: teacherName } : it
+    ));
   };
 
   const handleClearSubstituteTeacher = () => {
@@ -519,10 +549,33 @@ export function BatchExchangeDrawer({
     return map;
   }, [items, currentTeacherName, timetableData, effectiveExistingApplications, calendarConfig]);
 
-  // 다교시 일괄 맞교환 파트너 교사 정밀 판별 & 랭킹 (오직 동일 학반 SAME_CLASS 맞교환만 추천 및 허용!)
-  // 🌟 추천 순위: 동일교과(1순위) > 동일학과(2순위) > 동일학반 교체 가능 시수 많은 순 (선택된 주차 학사일정·결보강 100% 반영)
-  const topPartnerRecommendations = React.useMemo(() => {
-    if (items.length === 0) return [];
+  // 다교시 일괄/부분 맞교환 파트너 교사 정밀 판별 & 랭킹 (동일 학반 SAME_CLASS 맞교환만 추천)
+  // 🌟 추천 순위: 전 교시 교체 가능(1순위) -> 부분 교체 가능 교시 수(2순위) -> 동일교과/동일학과(3순위) -> 교체 가능 슬롯 많은 순
+  const { topPartnerRecommendations, perItemExchangePartners } = React.useMemo(() => {
+    if (items.length === 0) {
+      return {
+        topPartnerRecommendations: [] as {
+          partnerTeacher: string;
+          homeroomClass?: string;
+          isSameSubject: boolean;
+          isSameDept: boolean;
+          isFreeOnAllSource: boolean;
+          isFullMatch: boolean;
+          matchableItemCount: number;
+          totalScore: number;
+          bestClassMatch?: string;
+          hasSameClass: boolean;
+          sameClassCount: number;
+          availableTargetSlotCount: number;
+        }[],
+        perItemExchangePartners: new Map<string, {
+          partnerTeacher: string;
+          availableTargetSlotCount: number;
+          isSameSubject: boolean;
+          isSameDept: boolean;
+        }[]>(),
+      };
+    }
 
     const validPartners: {
       partnerTeacher: string;
@@ -530,6 +583,8 @@ export function BatchExchangeDrawer({
       isSameSubject: boolean;
       isSameDept: boolean;
       isFreeOnAllSource: boolean;
+      isFullMatch: boolean;
+      matchableItemCount: number;
       totalScore: number;
       bestClassMatch?: string;
       hasSameClass: boolean;
@@ -537,15 +592,22 @@ export function BatchExchangeDrawer({
       availableTargetSlotCount: number;
     }[] = [];
 
-    const targetClassCodes = new Set(items.map(i => i.classCode).filter(Boolean));
+    const itemPartnersMap = new Map<string, {
+      partnerTeacher: string;
+      availableTargetSlotCount: number;
+      isSameSubject: boolean;
+      isSameDept: boolean;
+    }[]>();
+    items.forEach(it => itemPartnersMap.set(it.id, []));
+
     const firstItem = items[0];
 
     timetableData.teachers.forEach(partner => {
       if (partner.teacherName === currentTeacherName) return;
 
-      // [필수 조건 1]: 파트너 교사는 신청자의 원래 수업 시간(선택된 주차 기준)에 100% 실시간 공강이어야만 함!
-      const isFreeOnAllSource = items.every(it => {
-        return isTeacherFreeOnDateAndPeriod(
+      // 파트너 교사가 공강인 신청 교시 목록
+      const freeSourceItems = items.filter(it =>
+        isTeacherFreeOnDateAndPeriod(
           partner.teacherName,
           it.sourceDate,
           it.sourcePeriod,
@@ -553,23 +615,25 @@ export function BatchExchangeDrawer({
           effectiveExistingApplications,
           undefined,
           calendarConfig
-        );
-      });
+        )
+      );
 
-      if (!isFreeOnAllSource) return;
+      if (freeSourceItems.length === 0) return;
+
+      const isFreeOnAllSource = freeSourceItems.length === items.length;
+      const freeSourceClassCodes = new Set(freeSourceItems.map(i => i.classCode).filter(Boolean));
 
       let sameClassCount = 0;
       let bestClass: string | undefined;
+      const slotCountByClass = new Map<string, number>();
 
       DAYS.forEach(d => {
         const targetDate = selectedWeek.dates[d] || getDateForDayInSameWeek(baseDate, d);
 
-        // 🌟 1. 공휴일 / 재량휴업일 / 방학 등 휴업일인 경우 수업이 없으므로 교체 불가
         const vacation = getVacationForDate(targetDate, calendarConfig);
         if (vacation) return;
 
         for (let p = 1; p <= 7; p++) {
-          // 🌟 2. 내가 targetDate, d, p에 실시간 공강인지 검사 (학사일정·행사·결보강 100% 반영)
           const isCurrentFree = isTeacherFreeOnDateAndPeriod(
             currentTeacherName,
             targetDate,
@@ -581,7 +645,6 @@ export function BatchExchangeDrawer({
           );
           if (!isCurrentFree) continue;
 
-          // 🌟 3. 파트너 교사의 해당 시간 유효 수업 상태 (학사일정·행사·결보강 100% 반영)
           const pEff = getEffectiveSlotForTeacher(
             partner.teacherName,
             targetDate,
@@ -590,53 +653,88 @@ export function BatchExchangeDrawer({
             existingApplications,
             calendarConfig
           );
-          // 수업이 없거나, 교사 직접 인솔 행사 중이거나, 학생 행사로 수업이 없어진 경우, 또는 시간강사 상시보강 수업인 경우 교체 불가!
           if (!pEff.hasClass || pEff.isTeacherEvent || pEff.isClassEventFree || pEff.isInstructorAssigned) continue;
 
-          // 🌟 4. 지필평가/시험 중이거나 시험 후 하교인 경우 교체 불가
           const examInfo = getExamSlotInfo(targetDate, p, pEff.classCode, calendarConfig);
           if (examInfo?.isExamRunning || examInfo?.isDismissed) continue;
 
-          // [필수 조건 2]: 오직 동일 학반 수업만 카운트! (타 학반 및 공강은 교체 불가)
-          const isSameClass = targetClassCodes.has(pEff.classCode || '');
-          if (isSameClass) {
+          const cls = pEff.classCode || '';
+          if (freeSourceClassCodes.has(cls)) {
             sameClassCount++;
-            if (!bestClass) bestClass = pEff.classCode;
+            slotCountByClass.set(cls, (slotCountByClass.get(cls) || 0) + 1);
+            if (!bestClass) bestClass = cls;
           }
         }
       });
 
-      // 동일 학반 수업을 실제로 교체 가능한 선생님만 추천 대상에 진입!
       if (sameClassCount > 0) {
         const isSameSubject = checkIsSameSubject(firstItem?.subjectName, currentTeacher, partner);
         const isSameDept = checkIsSameDept(firstItem?.deptName, firstItem?.classCode, currentTeacher, partner);
 
-        let partnerScore = sameClassCount * 10 + (isSameSubject ? 100 : 0) + (isSameDept ? 30 : 0);
+        // 실제로 맞교환 가능한 아이템 수 계산 (해당 교시에 파트너 공강 + 파트너가 동일 학반 수업을 보유)
+        const matchableItems = freeSourceItems.filter(it => (slotCountByClass.get(it.classCode || '') || 0) > 0);
+        const matchableItemCount = Math.min(matchableItems.length, sameClassCount);
+        const isFullMatch = matchableItemCount === items.length && isFreeOnAllSource;
 
-        validPartners.push({
-          partnerTeacher: partner.teacherName,
-          homeroomClass: partner.homeroomClass,
-          isSameSubject,
-          isSameDept,
-          isFreeOnAllSource,
-          totalScore: partnerScore,
-          bestClassMatch: bestClass,
-          hasSameClass: true,
-          sameClassCount,
-          availableTargetSlotCount: sameClassCount,
+        matchableItems.forEach(it => {
+          const list = itemPartnersMap.get(it.id);
+          if (list) {
+            list.push({
+              partnerTeacher: partner.teacherName,
+              availableTargetSlotCount: slotCountByClass.get(it.classCode || '') || 0,
+              isSameSubject: checkIsSameSubject(it.subjectName, currentTeacher, partner),
+              isSameDept: checkIsSameDept(it.deptName, it.classCode, currentTeacher, partner),
+            });
+          }
         });
+
+        if (matchableItemCount > 0) {
+          const partnerScore =
+            (isFullMatch ? 1000 : 0) +
+            matchableItemCount * 200 +
+            sameClassCount * 10 +
+            (isSameSubject ? 100 : 0) +
+            (isSameDept ? 30 : 0);
+
+          validPartners.push({
+            partnerTeacher: partner.teacherName,
+            homeroomClass: partner.homeroomClass,
+            isSameSubject,
+            isSameDept,
+            isFreeOnAllSource,
+            isFullMatch,
+            matchableItemCount,
+            totalScore: partnerScore,
+            bestClassMatch: bestClass,
+            hasSameClass: true,
+            sameClassCount,
+            availableTargetSlotCount: sameClassCount,
+          });
+        }
       }
     });
 
-    // 🌟 정렬: 동일교과(1순위) -> 동일학과(2순위) -> 동일 학반 교체 가능 시수 많은 순 -> 가나다순
-    return validPartners.sort((a, b) => {
-      if (a.isSameSubject && !b.isSameSubject) return -1;
-      if (!a.isSameSubject && b.isSameSubject) return 1;
-      if (a.isSameDept && !b.isSameDept) return -1;
-      if (!a.isSameDept && b.isSameDept) return 1;
+    validPartners.sort((a, b) => {
+      if (a.isFullMatch !== b.isFullMatch) return a.isFullMatch ? -1 : 1;
+      if (a.matchableItemCount !== b.matchableItemCount) return b.matchableItemCount - a.matchableItemCount;
+      if (a.isSameSubject !== b.isSameSubject) return a.isSameSubject ? -1 : 1;
+      if (a.isSameDept !== b.isSameDept) return a.isSameDept ? -1 : 1;
       return b.availableTargetSlotCount - a.availableTargetSlotCount || a.partnerTeacher.localeCompare(b.partnerTeacher, 'ko');
     });
-  }, [items, timetableData.teachers, currentTeacher, selectedWeek, selectedWeekNum, currentTeacherName, effectiveExistingApplications, calendarConfig]);
+
+    itemPartnersMap.forEach((list) => {
+      list.sort((a, b) => {
+        if (a.isSameSubject !== b.isSameSubject) return a.isSameSubject ? -1 : 1;
+        if (a.isSameDept !== b.isSameDept) return a.isSameDept ? -1 : 1;
+        return b.availableTargetSlotCount - a.availableTargetSlotCount || a.partnerTeacher.localeCompare(b.partnerTeacher, 'ko');
+      });
+    });
+
+    return {
+      topPartnerRecommendations: validPartners,
+      perItemExchangePartners: itemPartnersMap,
+    };
+  }, [items, timetableData.teachers, currentTeacher, selectedWeek, selectedWeekNum, baseDate, currentTeacherName, effectiveExistingApplications, existingApplications, calendarConfig]);
 
   // 보강 모드 드롭다운 교사 목록 (전체 교사 포함, 추천 교사 최상단 배치)
   const allSubstituteTeachers = React.useMemo(() => {
@@ -812,6 +910,7 @@ export function BatchExchangeDrawer({
   // 선택된 모든 교체 슬롯 및 교사 선택 초기화 / 선택 해제
   const handleClearAllSelectedSlots = () => {
     setPartnerTeacher('');
+    setActiveItemId(null);
     setItems(prev => prev.map(it => ({
       ...it,
       targetDate: undefined,
@@ -825,6 +924,7 @@ export function BatchExchangeDrawer({
 
   // 특정 아이템 매칭 해제
   const handleRemoveMatchedSlot = (id: string) => {
+    setActiveItemId(id);
     setItems(prev => prev.map(it => it.id === id ? {
       ...it,
       targetDate: undefined,
@@ -832,17 +932,21 @@ export function BatchExchangeDrawer({
       targetPeriod: undefined,
       targetSubject: undefined,
       targetClass: undefined,
+      targetTeacher: undefined,
     } : it));
   };
 
   // 파트너 시간표 그리드에서 특정 셀 클릭 핸들러
   const handleGridSlotClick = (targetDate: string, day: string, period: number, partnerSubject?: string, partnerClass?: string) => {
+    let nextActiveId: string | null = null;
+
     setItems(prev => {
       // 이미 이 슬롯이 할당된 아이템이 있는지 확인
       const existingIdx = prev.findIndex(it => it.targetDate === targetDate && it.targetPeriod === period && it.targetTeacher === partnerTeacher);
 
       if (existingIdx !== -1) {
         // 이미 선택된 슬롯 클릭 시 해제
+        nextActiveId = prev[existingIdx].id;
         return prev.map((it, idx) => idx === existingIdx ? {
           ...it,
           targetDate: undefined,
@@ -850,17 +954,20 @@ export function BatchExchangeDrawer({
           targetPeriod: undefined,
           targetSubject: undefined,
           targetClass: undefined,
+          targetTeacher: undefined,
         } : it);
       }
 
-      // 아직 타겟이 없는 첫 번째 아이템에 할당, 모두 채워져 있으면 첫 번째 아이템부터 덮어씀
-      const targetIdx = prev.findIndex(it => !it.targetPeriod || !it.targetTeacher) !== -1
-        ? prev.findIndex(it => !it.targetPeriod || !it.targetTeacher)
-        : 0;
+      // 1순위: 현재 포커스된 activeItemId, 2순위: 아직 타겟이 없는 첫 번째 아이템, 3순위: 첫 번째 아이템
+      let targetIdx = activeItemId ? prev.findIndex(it => it.id === activeItemId) : -1;
+      if (targetIdx === -1) {
+        const firstUnmatched = prev.findIndex(it => !it.targetPeriod || !it.targetTeacher);
+        targetIdx = firstUnmatched !== -1 ? firstUnmatched : 0;
+      }
 
-      return prev.map((it, idx) => idx === targetIdx ? {
+      const updated = prev.map((it, idx) => idx === targetIdx ? {
         ...it,
-        type: 'exchange',
+        type: 'exchange' as SubstituteType,
         targetTeacher: partnerTeacher,
         targetDate,
         targetDay: day,
@@ -868,7 +975,13 @@ export function BatchExchangeDrawer({
         targetSubject: partnerSubject || '',
         targetClass: partnerClass || '',
       } : it);
+
+      const nextUnmatched = updated.find(it => !it.targetPeriod || !it.targetTeacher);
+      nextActiveId = nextUnmatched ? nextUnmatched.id : null;
+      return updated;
     });
+
+    setActiveItemId(nextActiveId);
   };
 
   // 충돌 검사
@@ -1159,6 +1272,18 @@ export function BatchExchangeDrawer({
                       )}
                     >
                       <span className="font-bold">{idx + 1}. {stat.partnerTeacher}</span>
+                      {items.length > 1 && (
+                        <span className={cn(
+                          "text-[8.5px] px-1 py-0.2 rounded font-black",
+                          partnerTeacher === stat.partnerTeacher
+                            ? "bg-white/20 text-white"
+                            : stat.isFullMatch
+                              ? "bg-indigo-100 text-indigo-800 border border-indigo-200"
+                              : "bg-amber-100 text-amber-800 border border-amber-200"
+                        )}>
+                          {stat.isFullMatch ? '전체 가능' : `${stat.matchableItemCount}/${items.length}교시`}
+                        </span>
+                      )}
                       {stat.isSameSubject ? (
                         <span className={cn(
                           "text-[8.5px] px-1 py-0.2 rounded font-black",
@@ -1221,6 +1346,32 @@ export function BatchExchangeDrawer({
                     </span>
                   </div>
                 </div>
+
+                {/* 현재 매칭 중인 교시에 상대 교사가 수업/행사 중인 경우 사전 안내 */}
+                {(() => {
+                  const focusedItem =
+                    (activeItemId ? items.find(it => it.id === activeItemId) : undefined) ||
+                    items.find(it => !it.targetPeriod || !it.targetTeacher);
+                  if (!focusedItem) return null;
+                  const partnerFreeOnFocused = isTeacherFreeOnDateAndPeriod(
+                    partnerTeacher,
+                    focusedItem.sourceDate,
+                    focusedItem.sourcePeriod,
+                    timetableData,
+                    effectiveExistingApplications,
+                    undefined,
+                    calendarConfig
+                  );
+                  if (partnerFreeOnFocused) return null;
+                  return (
+                    <div className="p-2 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 text-[11px] font-bold flex items-start gap-1.5">
+                      <AlertTriangle className="h-3.5 w-3.5 text-amber-600 shrink-0 mt-0.5" />
+                      <span>
+                        현재 매칭 대상인 <strong>{focusedItem.sourceDay} {focusedItem.sourcePeriod}교시({focusedItem.classCode})</strong> 시간에 {partnerTeacher} 선생님은 수업/행사 중이라 교체가 불가합니다. 다른 미매칭 수업을 먼저 선택하거나 해당 시간 공강인 선생님을 선택해 주세요.
+                      </span>
+                    </div>
+                  );
+                })()}
 
               {/* 시간표 테이블 */}
               <div className="overflow-x-auto rounded-xl border border-indigo-200/90 bg-white shadow-2xs">
@@ -1478,44 +1629,91 @@ export function BatchExchangeDrawer({
               <div className="space-y-1.5">
                 {items.map((it, idx) => {
                   const isMatched = Boolean(it.targetTeacher && it.targetPeriod && it.targetDate);
+                  const isFocused = activeItemId === it.id;
+                  const itemPartners = perItemExchangePartners.get(it.id) || [];
                   return (
                     <div
                       key={it.id}
+                      onClick={() => {
+                        if (!isMatched) setActiveItemId(it.id);
+                      }}
                       className={cn(
-                        "p-2.5 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs transition-all",
+                        "p-2.5 rounded-xl border flex flex-col gap-2 text-xs transition-all",
                         isMatched
                           ? "bg-indigo-50/70 border-indigo-300 text-indigo-950 font-medium"
-                          : "bg-slate-50 border-slate-200 text-slate-600"
+                          : isFocused
+                            ? "bg-indigo-50/40 border-indigo-500 ring-2 ring-indigo-200 text-slate-800 cursor-pointer"
+                            : "bg-slate-50 border-slate-200 text-slate-600 hover:border-indigo-300 cursor-pointer"
                       )}
                     >
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        <span className="w-5 h-5 rounded-full bg-slate-900 text-white font-black text-[10px] flex items-center justify-center shrink-0">
-                          {idx + 1}
-                        </span>
-                        <span className="font-black text-slate-900">
-                          내 수업: {it.sourceDate} {it.sourceDay} {it.sourcePeriod}교시 ({it.classCode} {it.subjectName})
-                        </span>
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className={cn(
+                            "w-5 h-5 rounded-full text-white font-black text-[10px] flex items-center justify-center shrink-0",
+                            isFocused ? "bg-indigo-600" : "bg-slate-900"
+                          )}>
+                            {idx + 1}
+                          </span>
+                          <span className="font-black text-slate-900">
+                            내 수업: {it.sourceDate} {it.sourceDay} {it.sourcePeriod}교시 ({it.classCode} {it.subjectName})
+                          </span>
+                          {isFocused && !isMatched && (
+                            <span className="text-[10px] font-black text-indigo-700 bg-indigo-100 px-1.5 py-0.5 rounded">
+                              매칭 선택중
+                            </span>
+                          )}
+                        </div>
+
+                        {isMatched ? (
+                          <div className="flex items-center gap-2">
+                            <span className="font-bold text-indigo-700 bg-white px-2 py-0.5 rounded-lg border border-indigo-200 flex items-center gap-1">
+                              <ArrowRight className="h-3 w-3 text-indigo-500" />
+                              {it.targetTeacher} 선생님: {it.targetDate} {it.targetDay} {it.targetPeriod}교시 ({it.targetClass} {it.targetSubject})
+                            </span>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleRemoveMatchedSlot(it.id);
+                              }}
+                              className="p-1 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
+                              title="이 매칭 해제"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        ) : (
+                          <span className="text-rose-500 font-bold text-[11px] shrink-0">
+                            위 시간표에서 슬롯을 클릭하세요
+                          </span>
+                        )}
                       </div>
 
-                      {isMatched ? (
-                        <div className="flex items-center gap-2">
-                          <span className="font-bold text-indigo-700 bg-white px-2 py-0.5 rounded-lg border border-indigo-200 flex items-center gap-1">
-                            <ArrowRight className="h-3 w-3 text-indigo-500" />
-                            {it.targetTeacher} 선생님: {it.targetDate} {it.targetDay} {it.targetPeriod}교시 ({it.targetClass} {it.targetSubject})
+                      {!isMatched && itemPartners.length > 0 && (
+                        <div className="flex items-center gap-1.5 flex-wrap pl-6">
+                          <span className="text-[10.5px] font-bold text-slate-500 shrink-0">
+                            이 수업 교체 가능:
                           </span>
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveMatchedSlot(it.id)}
-                            className="p-1 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
-                            title="이 매칭 해제"
-                          >
-                            <X className="h-3.5 w-3.5" />
-                          </button>
+                          {itemPartners.slice(0, 4).map((p) => (
+                            <button
+                              key={p.partnerTeacher}
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setActiveItemId(it.id);
+                                handleSelectPartner(p.partnerTeacher);
+                              }}
+                              className={cn(
+                                "px-2 py-0.5 rounded-md text-[10.5px] font-bold border transition-all cursor-pointer",
+                                partnerTeacher === p.partnerTeacher && isFocused
+                                  ? "bg-indigo-600 text-white border-indigo-600"
+                                  : "bg-white text-indigo-700 border-indigo-200 hover:bg-indigo-50"
+                              )}
+                            >
+                              {p.partnerTeacher} ({p.availableTargetSlotCount}시간)
+                            </button>
+                          ))}
                         </div>
-                      ) : (
-                        <span className="text-rose-500 font-bold text-[11px]">
-                          위 시간표에서 슬롯을 클릭하세요
-                        </span>
                       )}
                     </div>
                   );
@@ -1595,6 +1793,18 @@ export function BatchExchangeDrawer({
                       )}
                     >
                       <span className="font-bold">{idx + 1}. {stat.teacherName}</span>
+                      {items.length > 1 && (
+                        <span className={cn(
+                          "text-[8.5px] px-1.5 py-0.2 rounded font-black",
+                          globalSubstituteTeacher === stat.teacherName
+                            ? "bg-white/20 text-white"
+                            : stat.isFullCover
+                              ? "bg-emerald-100 text-emerald-800 border border-emerald-200"
+                              : "bg-amber-100 text-amber-800 border border-amber-200"
+                        )}>
+                          {stat.isFullCover ? '전체 가능' : `${stat.availableCoverCount}/${items.length}교시`}
+                        </span>
+                      )}
                       {stat.isSameSubject ? (
                         <span className={cn(
                           "text-[8.5px] px-1.5 py-0.2 rounded font-black",
@@ -1664,7 +1874,7 @@ export function BatchExchangeDrawer({
                         지필평가 기간 보강 주의: {selectedSubExamWarnings.map(w => `${w.date.slice(5)} ${w.period}교시(${w.examName})`).join(', ')}은(는) 시험 기간입니다.
                       </span>
                       <p className="text-[10px] font-medium text-amber-800 mt-0.5">
-                        시험 대상 학년의 기존 정규 수업은 진행되지 않아 보강 배정이 가능하지만, {globalSubstituteTeacher} 선생님의 시험감독 배정 여부를 반드시 확인해 주세요.
+                        시험 대상 학년의 기존 정규 수업은 진행되지 않아 보강 배정이 가능하지만, {Array.from(new Set(selectedSubExamWarnings.map(w => w.teacherName))).join(', ')} 선생님의 시험감독 배정 여부를 반드시 확인해 주세요.
                       </p>
                     </div>
                   </div>
@@ -1889,34 +2099,73 @@ export function BatchExchangeDrawer({
               </div>
             )}
 
-            {/* 보강 배정 요약 바 */}
+            {/* 보강 배정 요약 바 (교시별 개별 보강 교사 선택 지원) */}
             <div className="space-y-1.5 pt-2 border-t border-emerald-200/80">
-              <span className="text-xs font-black text-slate-900 block">
-                보강 배정 현황 ({items.length}개 수업 {globalSubstituteTeacher ? `➔ ${globalSubstituteTeacher} 선생님 배정` : '(미배정)'})
-              </span>
+              {(() => {
+                const assignedTeachers = Array.from(new Set(items.map(i => i.substituteTeacher).filter(Boolean)));
+                const assignedCount = items.filter(i => Boolean(i.substituteTeacher)).length;
+                const summaryLabel =
+                  assignedTeachers.length === 0
+                    ? '(미배정)'
+                    : assignedTeachers.length === 1
+                      ? `➔ ${assignedTeachers[0]} 선생님 (${assignedCount}/${items.length}교시)`
+                      : `➔ ${assignedTeachers[0]} 외 ${assignedTeachers.length - 1}명 (${assignedCount}/${items.length}교시)`;
+                return (
+                  <span className="text-xs font-black text-slate-900 block">
+                    보강 배정 현황 ({items.length}개 수업 {summaryLabel})
+                  </span>
+                );
+              })()}
               <div className="space-y-1.5">
-                {items.map((it, idx) => (
-                  <div
-                    key={it.id}
-                    className="p-2 rounded-xl border border-emerald-200 bg-white flex items-center justify-between text-xs shadow-2xs"
-                  >
-                    <div className="flex items-center gap-1.5">
-                      <span className="w-5 h-5 rounded-lg bg-emerald-600 text-white text-[11px] font-black flex items-center justify-center shrink-0">
-                        {idx + 1}
-                      </span>
-                      <strong className="text-slate-900">{it.sourceDay} {it.sourcePeriod}교시</strong>
-                      <span className="text-emerald-700 font-bold">[{it.classCode}]</span>
-                      <span className="text-slate-600">{it.subjectName}</span>
-                    </div>
-                    {it.substituteTeacher || globalSubstituteTeacher ? (
-                      <div className="flex items-center gap-1.5 bg-emerald-50 px-2.5 py-0.5 rounded-lg border border-emerald-200 text-emerald-950 font-bold">
-                        <span>보강: <strong>{it.substituteTeacher || globalSubstituteTeacher} 선생님</strong></span>
+                {items.map((it, idx) => {
+                  const itemFreeTeachers = allSubstituteTeachers.filter(t =>
+                    isTeacherFreeOnDateAndPeriod(
+                      t.teacherName,
+                      it.sourceDate,
+                      it.sourcePeriod,
+                      timetableData,
+                      effectiveExistingApplications,
+                      undefined,
+                      calendarConfig,
+                      { allowExamPeriod: true }
+                    )
+                  );
+                  return (
+                    <div
+                      key={it.id}
+                      className="p-2 rounded-xl border border-emerald-200 bg-white flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs shadow-2xs"
+                    >
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="w-5 h-5 rounded-lg bg-emerald-600 text-white text-[11px] font-black flex items-center justify-center shrink-0">
+                          {idx + 1}
+                        </span>
+                        <strong className="text-slate-900">{it.sourceDay} {it.sourcePeriod}교시</strong>
+                        <span className="text-emerald-700 font-bold">[{it.classCode}]</span>
+                        <span className="text-slate-600">{it.subjectName}</span>
                       </div>
-                    ) : (
-                      <span className="text-rose-500 font-bold text-[11px]">선생님을 선택해 주세요</span>
-                    )}
-                  </div>
-                ))}
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <Select
+                          value={it.substituteTeacher || ''}
+                          onValueChange={(val) => handleSelectItemSubstituteTeacher(it.id, val)}
+                        >
+                          <SelectTrigger className="h-7.5 text-[11px] font-bold bg-emerald-50/70 border-emerald-200 rounded-lg text-emerald-950 min-w-[155px]">
+                            <SelectValue placeholder="보강 교사 선택..." />
+                          </SelectTrigger>
+                          <SelectContent className="max-h-56">
+                            {itemFreeTeachers.map(t => (
+                              <SelectItem key={t.teacherName} value={t.teacherName} className="text-xs font-bold">
+                                <span>{t.teacherName} 선생님</span>
+                                {t.isSameSubject && (
+                                  <span className="ml-1 text-[9.5px] text-blue-700 font-black">[동일교과]</span>
+                                )}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             </div>
           </div>

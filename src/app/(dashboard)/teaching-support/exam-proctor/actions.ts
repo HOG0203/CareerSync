@@ -5,6 +5,7 @@ import ExcelJS from 'exceljs';
 import { createAdminClient } from '@/lib/supabase/server';
 import { checkTeachingSupportPermission } from '@/lib/permissions';
 import { getCurrentUserProfile } from '@/lib/data';
+import { logAuditAction } from '@/lib/audit-logger';
 import { getSystemSettings } from '@/app/(dashboard)/admin/settings/actions';
 import { getSubstitutePageData } from '@/app/(dashboard)/teaching-support/substitute/actions';
 import { getDayOfWeekFromDate } from '@/lib/substitute/validator';
@@ -88,8 +89,9 @@ export async function getExamProctorPageData() {
 }
 
 export async function saveExamProctorPlanAction(
-  plan: ExamProctorPlan
-): Promise<{ success: boolean; data?: ExamProctorPlan[]; error?: string }> {
+  plan: ExamProctorPlan,
+  options?: { forceOverwrite?: boolean }
+): Promise<{ success: boolean; data?: ExamProctorPlan[]; conflict?: boolean; error?: string }> {
   const allowed = await checkTeachingSupportPermission(PAGE_PATH);
   if (!allowed) {
     return { success: false, error: '저장 권한이 없습니다.' };
@@ -109,6 +111,20 @@ export async function saveExamProctorPlanAction(
     const currentList: ExamProctorPlan[] = Array.isArray(existingRow?.value)
       ? (existingRow.value as ExamProctorPlan[])
       : [];
+
+    const existingPlan = currentList.find((p) => p.examId === plan.examId);
+    if (
+      !options?.forceOverwrite &&
+      existingPlan?.updatedAt &&
+      existingPlan.updatedAt !== plan.updatedAt
+    ) {
+      const byText = existingPlan.updatedBy ? ` (${existingPlan.updatedBy})` : '';
+      return {
+        success: false,
+        conflict: true,
+        error: `다른 사용자가 먼저 시험감독표를 수정하여 저장했습니다${byText}. 새로고침 후 다시 확인하거나 덮어쓰기를 선택해 주세요.`,
+      };
+    }
 
     const now = new Date().toISOString();
     const updatedPlan: ExamProctorPlan = {
@@ -133,6 +149,24 @@ export async function saveExamProctorPlanAction(
 
     if (error) {
       return { success: false, error: error.message };
+    }
+
+    try {
+      await logAuditAction({
+        actor_name: profile?.full_name || profile?.username || '교직원',
+        action_type: 'SYSTEM_SETTING_UPDATE',
+        target_name: `[시험감독 시간표] ${updatedPlan.config.examName} 저장`,
+        details: {
+          academicYear: updatedPlan.academicYear,
+          examId: updatedPlan.examId,
+          examName: updatedPlan.config.examName,
+          roomCount: updatedPlan.roomAssignments.length,
+          hallCount: updatedPlan.hallAssignments.length,
+          isPublishedToShare: Boolean(updatedPlan.isPublishedToShare),
+        },
+      });
+    } catch (auditErr) {
+      console.error('Failed to log audit for saveExamProctorPlanAction:', auditErr);
     }
 
     revalidatePath(PAGE_PATH);
@@ -179,6 +213,19 @@ export async function deleteExamProctorPlanAction(
 
     if (error) {
       return { success: false, error: error.message };
+    }
+
+    try {
+      const profile = await getCurrentUserProfile();
+      const deletedTarget = currentList.find((p) => p.examId === examId);
+      await logAuditAction({
+        actor_name: profile?.full_name || profile?.username || '교직원',
+        action_type: 'SYSTEM_SETTING_UPDATE',
+        target_name: `[시험감독 시간표] ${deletedTarget?.config.examName || examId} 삭제`,
+        details: { academicYear, examId },
+      });
+    } catch (auditErr) {
+      console.error('Failed to log audit for deleteExamProctorPlanAction:', auditErr);
     }
 
     revalidatePath(PAGE_PATH);

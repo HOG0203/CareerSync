@@ -161,8 +161,21 @@ export function DepartmentEditorDialog({
     }
   };
 
+  const isDirty = !isClosed && contentHtml !== (entry?.content_html || '');
+
+  const handleDialogOpenChange = (nextOpen: boolean) => {
+    if (
+      !nextOpen &&
+      isDirty &&
+      !confirm('저장하지 않은 변경사항이 있습니다. 저장하지 않고 닫으시겠습니까?')
+    ) {
+      return;
+    }
+    onOpenChange(nextOpen);
+  };
+
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={handleDialogOpenChange}>
       <DialogContent className="max-w-3xl max-h-[90vh] flex flex-col p-0 gap-0">
         <DialogHeader className="px-5 py-4 border-b shrink-0">
           <div className="flex flex-wrap items-center justify-between gap-2 pr-6">

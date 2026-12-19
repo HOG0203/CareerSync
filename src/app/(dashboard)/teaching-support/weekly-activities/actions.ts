@@ -4,6 +4,7 @@ import { revalidatePath } from 'next/cache';
 import { createAdminClient } from '@/lib/supabase/server';
 import { getCurrentUserProfile } from '@/lib/data';
 import { checkTeachingSupportPermission } from '@/lib/permissions';
+import { logAuditAction } from '@/lib/audit-logger';
 import {
   AttachmentKind,
   DOC_EXTENSIONS,
@@ -245,7 +246,7 @@ export async function createWeeklyWeek(input: {
   end_date: string;
   set_active?: boolean;
 }) {
-  const { profile, isAdmin } = await requireStaffAccess();
+  const { profile, isAdmin, userName } = await requireStaffAccess();
   if (!isAdmin) throw new Error('관리자만 주차를 생성할 수 있습니다.');
 
   const title = input.title.trim();
@@ -275,6 +276,16 @@ export async function createWeeklyWeek(input: {
     .single();
 
   if (error) throw new Error(`주차 생성 실패: ${error.message}`);
+  try {
+    await logAuditAction({
+      actor_name: userName,
+      action_type: 'SYSTEM_SETTING_UPDATE',
+      target_name: `[주간교육활동] 주차 생성: ${title}`,
+      details: { weekId: data.id, start_date: input.start_date, end_date: input.end_date },
+    });
+  } catch (e) {
+    console.error('Audit log error (createWeeklyWeek):', e);
+  }
   revalidatePath(PAGE_PATH);
   return data as WeeklyActivityWeek;
 }
@@ -299,14 +310,14 @@ export async function setActiveWeek(weekId: string) {
 }
 
 export async function deleteWeeklyWeek(weekId: string): Promise<{ nextWeekId: string | null }> {
-  const { isAdmin } = await requireStaffAccess();
+  const { isAdmin, userName } = await requireStaffAccess();
   if (!isAdmin) throw new Error('관리자만 주차를 삭제할 수 있습니다.');
 
   const supabase = createAdminClient();
 
   const { data: targetWeek, error: weekErr } = await supabase
     .from('weekly_activity_weeks')
-    .select('id, is_active')
+    .select('id, title, is_active')
     .eq('id', weekId)
     .single();
 
@@ -374,12 +385,23 @@ export async function deleteWeeklyWeek(weekId: string): Promise<{ nextWeekId: st
     }
   }
 
+  try {
+    await logAuditAction({
+      actor_name: userName,
+      action_type: 'SYSTEM_SETTING_UPDATE',
+      target_name: `[주간교육활동] 주차 삭제: ${targetWeek.title || weekId}`,
+      details: { weekId },
+    });
+  } catch (e) {
+    console.error('Audit log error (deleteWeeklyWeek):', e);
+  }
+
   revalidatePath(PAGE_PATH);
   return { nextWeekId };
 }
 
 export async function toggleWeekClosed(weekId: string, isClosed: boolean) {
-  const { isAdmin } = await requireStaffAccess();
+  const { isAdmin, userName } = await requireStaffAccess();
   if (!isAdmin) throw new Error('관리자만 마감 상태를 변경할 수 있습니다.');
 
   const supabase = createAdminClient();
@@ -389,6 +411,16 @@ export async function toggleWeekClosed(weekId: string, isClosed: boolean) {
     .eq('id', weekId);
 
   if (error) throw new Error(`마감 상태 변경 실패: ${error.message}`);
+  try {
+    await logAuditAction({
+      actor_name: userName,
+      action_type: 'SYSTEM_SETTING_UPDATE',
+      target_name: `[주간교육활동] 주차 ${isClosed ? '마감' : '마감 해제'}`,
+      details: { weekId, isClosed },
+    });
+  } catch (e) {
+    console.error('Audit log error (toggleWeekClosed):', e);
+  }
   revalidatePath(PAGE_PATH);
 }
 
@@ -484,6 +516,17 @@ export async function upsertDepartmentEntry(input: {
     .single();
 
   if (saveErr) throw new Error(`전달사항 저장 실패: ${saveErr.message}`);
+
+  try {
+    await logAuditAction({
+      actor_name: userName,
+      action_type: 'SYSTEM_SETTING_UPDATE',
+      target_name: `[주간교육활동] 부서 전달사항 저장`,
+      details: { weekId: input.weekId, departmentId: input.departmentId, isEmpty: empty },
+    });
+  } catch (e) {
+    console.error('Audit log error (upsertDepartmentEntry):', e);
+  }
 
   revalidatePath(PAGE_PATH);
   return {

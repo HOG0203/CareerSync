@@ -230,7 +230,7 @@ export function CertificationSummaryClient({
     if (!gradeDataMap[targetGradeNum]) {
       setIsLoadingGrade(true);
       try {
-        const data = await getCachedCertificationSummaryList(targetGradeNum);
+        const data = await getCachedCertificationSummaryList(targetGradeNum, baseYear);
         setGradeDataMap(prev => ({ ...prev, [targetGradeNum]: data }));
       } catch (err) {
         console.error('Failed to load grade data:', err);
@@ -242,7 +242,7 @@ export function CertificationSummaryClient({
 
   const refreshCurrentGradeData = async () => {
     try {
-      const data = await getCachedCertificationSummaryList(activeGrade);
+      const data = await getCachedCertificationSummaryList(activeGrade, baseYear);
       // 현재 학년 데이터 갱신 및 타 학년 캐시 초기화(탭 전환 시 최신 서버 데이터 재로드 보장)
       setGradeDataMap({ [activeGrade]: data });
     } catch (err) {
@@ -559,24 +559,48 @@ export function CertificationSummaryClient({
 
     const XLSX = await import('xlsx');
 
-    const exportRows = filteredList.map(e => ({
-      '학년': `${activeGrade}학년`,
-      '학과': e.major,
-      '학반': e.classInfo,
-      '번호': e.studentNumber,
-      '성명': e.studentName,
-      '종합점수': e.totalScore,
-      '인증등급': `${e.rank}랭크`,
-      '인증서발급여부': e.isCertified ? '발급대상' : '미달',
-      '직업공통능력(25점)': e.vocationalCommonScore,
-      '전공능력(25점)': e.majorScore,
-      '취업역량강화(25점)': e.employmentScore,
-      '인성능력(25점)': e.characterScore,
-      '출결점수(10점)': e.details.attendance.score,
-      '자격증목록': e.certificatesList.join(', '),
-    }));
+    const exportRows = filteredList.map(e => {
+      const hasPrize = (e.rewardsHistory || []).some(r => r.rewardType === 'prize' && r.status !== 'cancelled');
+      const hasAward = (e.rewardsHistory || []).some(r => r.rewardType === 'certificate_award' && r.status !== 'cancelled');
+      return {
+        '학년': `${activeGrade}학년`,
+        '학과': e.major,
+        '학반': e.classInfo,
+        '번호': e.studentNumber,
+        '성명': e.studentName,
+        '종합점수': e.totalScore,
+        '인증등급': `${e.rank}랭크`,
+        '인증서발급여부': e.isCertified ? '발급대상' : '미달',
+        '상품수여': hasPrize ? '수여완료' : e.rewardEligibility?.prize?.eligible ? '수여대상' : '-',
+        '인증상수여': hasAward ? '발급완료' : e.rewardEligibility?.certificateAward?.eligible ? '발급대상' : '-',
+        '직업공통능력(25점)': e.vocationalCommonScore,
+        '전공능력(25점)': e.majorScore,
+        '취업역량강화(25점)': e.employmentScore,
+        '인성능력(25점)': e.characterScore,
+        '출결점수(10점)': e.details.attendance.score,
+        '자격증목록': e.certificatesList.join(', '),
+      };
+    });
 
     const ws = XLSX.utils.json_to_sheet(exportRows);
+    ws['!cols'] = [
+      { wch: 8 },  // 학년
+      { wch: 16 }, // 학과
+      { wch: 8 },  // 학반
+      { wch: 8 },  // 번호
+      { wch: 10 }, // 성명
+      { wch: 10 }, // 종합점수
+      { wch: 10 }, // 인증등급
+      { wch: 14 }, // 인증서발급여부
+      { wch: 11 }, // 상품수여
+      { wch: 11 }, // 인증상수여
+      { wch: 16 }, // 직업공통능력
+      { wch: 14 }, // 전공능력
+      { wch: 16 }, // 취업역량강화
+      { wch: 14 }, // 인성능력
+      { wch: 14 }, // 출결점수
+      { wch: 42 }, // 자격증목록
+    ];
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, `${activeGrade}학년_옥저인재인증평가`);
     XLSX.writeFile(wb, `${baseYear}학년도_${activeGrade}학년_옥저인재인증제_평가결과.xlsx`);
@@ -1584,7 +1608,7 @@ export function CertificationSummaryClient({
         currentUserProfile={userProfile}
         isAdmin={isAdmin}
         onDataMutated={async () => {
-          const data = await getCachedCertificationSummaryList(activeGrade);
+          const data = await getCachedCertificationSummaryList(activeGrade, baseYear);
           setGradeDataMap(prev => ({ ...prev, [activeGrade]: data }));
           if (sheetModalEval) {
             const updated = data.find(d => d.studentId === sheetModalEval.studentId);
@@ -1609,7 +1633,7 @@ export function CertificationSummaryClient({
         onOpenChange={(open) => !open && setEditModalEval(null)}
         masterCertificates={masterCertificates}
         onSaveSuccess={async () => {
-          const data = await getCachedCertificationSummaryList(activeGrade);
+          const data = await getCachedCertificationSummaryList(activeGrade, baseYear);
           setGradeDataMap(prev => ({ ...prev, [activeGrade]: data }));
           router.refresh();
         }}

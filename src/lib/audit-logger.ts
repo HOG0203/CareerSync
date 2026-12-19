@@ -3,6 +3,7 @@
 import { revalidateTag } from 'next/cache';
 import { createAdminClient } from '@/lib/supabase/server';
 import { getCurrentUserProfile } from '@/lib/data';
+import { getCachedStudentAccountsStore } from '@/lib/student-accounts';
 
 export interface AuditLogEntry {
   id: string;
@@ -139,6 +140,74 @@ export async function recordPageViewAction(path: string, pageName: string) {
   }
 }
 
+function getAuditDetailUserId(details: unknown): string | undefined {
+  if (details && typeof details === 'object' && 'user_id' in details) {
+    const uid = (details as Record<string, unknown>).user_id;
+    return typeof uid === 'string' && uid ? uid : undefined;
+  }
+  return undefined;
+}
+
+/**
+ * 과거 '학생 (본인)'으로 기록된 감사 로그의 실제 학생 이름을 보완
+ */
+async function resolveUnknownStudentActorNames(logs: AuditLogEntry[]): Promise<AuditLogEntry[]> {
+  const unresolved = logs.filter(
+    (l) =>
+      (l.actor_name === '학생 (본인)' || l.actor_name === '학생') &&
+      Boolean(getAuditDetailUserId(l.details))
+  );
+  if (unresolved.length === 0) return logs;
+
+  try {
+    const accountsStore = await getCachedStudentAccountsStore();
+    const authToStudentId = new Map<string, string>();
+    Object.values(accountsStore).forEach((meta) => {
+      if (meta.auth_user_id && meta.student_id) {
+        authToStudentId.set(meta.auth_user_id, meta.student_id);
+      }
+    });
+
+    const targetStudentIds = Array.from(
+      new Set(
+        unresolved
+          .map((l) => {
+            const uid = getAuditDetailUserId(l.details);
+            return uid ? authToStudentId.get(uid) : undefined;
+          })
+          .filter((id): id is string => Boolean(id))
+      )
+    );
+    if (targetStudentIds.length === 0) return logs;
+
+    const supabase = createAdminClient();
+    const { data: studentRows } = await supabase
+      .from('students')
+      .select('id, student_name')
+      .in('id', targetStudentIds);
+
+    const studentNameMap = new Map<string, string>();
+    (studentRows || []).forEach((s: any) => {
+      if (s.id && s.student_name) studentNameMap.set(s.id, s.student_name);
+    });
+
+    return logs.map((l) => {
+      const uid = getAuditDetailUserId(l.details);
+      if ((l.actor_name === '학생 (본인)' || l.actor_name === '학생') && uid) {
+        const stuId = authToStudentId.get(uid);
+        const stuName = stuId ? studentNameMap.get(stuId) : undefined;
+        if (stuName) {
+          return { ...l, actor_name: `${stuName} (학생)` };
+        }
+      }
+      return l;
+    });
+  } catch (e) {
+    console.error('Failed to resolve student names for audit logs:', e);
+    return logs;
+  }
+}
+
 /**
  * Audit Log 전체 목록 실시간 직접 DB 조회 (최대 maxLimit건)
  * 관리자 이력 및 감사 로그 페이지의 실시간성 확보를 위해 캐시를 거치지 않고 DB에서 직접 최신 데이터를 가져옵니다.
@@ -192,5 +261,137 @@ export async function getCachedAuditLogs(maxLimit: number = 3000): Promise<Audit
     logs = fallbackData?.value ? (fallbackData.value as any).logs || [] : [];
   }
 
-  return logs;
+  return resolveUnknownStudentActorNames(logs);
+}
+
+const AUDIT_FILTER_ACTION_TYPES = [
+  'STUDENT_UPDATE',
+  'STUDENT_BULK_UPDATE',
+  'USER_CREATE',
+  'USER_ROLE_UPDATE',
+  'USER_DELETE',
+  'HOMEROOM_ASSIGN',
+  'PASSWORD_RESET',
+  'COMPANY_UPSERT',
+  'COMPANY_DELETE',
+  'SYSTEM_SETTING_UPDATE',
+  'BASE_YEAR_SNAPSHOT',
+] as const;
+
+export interface PaginatedAuditLogsResult {
+  logs: AuditLogEntry[];
+  totalCount: number;
+  totalAllCount: number;
+  typeCounts: Record<string, number>;
+  page: number;
+  pageSize: number;
+}
+
+/**
+ * Audit Log 서버 측 페이지네이션 + 필터링 + 유형별 건수 조회
+ */
+export async function getPaginatedAuditLogs(params: {
+  page?: number;
+  pageSize?: number;
+  actionType?: string;
+  search?: string;
+}): Promise<PaginatedAuditLogsResult> {
+  const supabase = createAdminClient();
+  const page = Math.max(1, Math.floor(params.page || 1));
+  const pageSize = [25, 50, 100].includes(params.pageSize || 50) ? (params.pageSize || 50) : 50;
+  const actionType = params.actionType && params.actionType !== 'all' ? params.actionType : 'all';
+  const rawSearch = (params.search || '').trim();
+  const safeSearch = rawSearch.replace(/[(),]/g, ' ').trim();
+
+  const from = (page - 1) * pageSize;
+  const to = from + pageSize - 1;
+
+  let query = supabase
+    .from('audit_logs')
+    .select('*', { count: 'exact' })
+    .order('created_at', { ascending: false })
+    .range(from, to);
+
+  if (actionType !== 'all') {
+    query = query.eq('action_type', actionType);
+  }
+  if (safeSearch) {
+    query = query.or(`actor_name.ilike.%${safeSearch}%,target_name.ilike.%${safeSearch}%`);
+  }
+
+  // 유형별 건수 집계 (head: true로 데이터 전송 없이 count만 병렬 조회)
+  const countPromises = [
+    supabase.from('audit_logs').select('id', { count: 'exact', head: true }),
+    ...AUDIT_FILTER_ACTION_TYPES.map((t) =>
+      supabase.from('audit_logs').select('id', { count: 'exact', head: true }).eq('action_type', t)
+    ),
+  ];
+
+  const [pageRes, ...countResults] = await Promise.all([query, ...countPromises]);
+
+  if (!pageRes.error) {
+    const typeCounts: Record<string, number> = {
+      all: countResults[0]?.count ?? 0,
+    };
+    AUDIT_FILTER_ACTION_TYPES.forEach((t, idx) => {
+      typeCounts[t] = countResults[idx + 1]?.count ?? 0;
+    });
+
+    const rawLogs: AuditLogEntry[] = (pageRes.data || []).map((l: any) => ({
+      id: l.id,
+      actor_id: l.actor_id,
+      actor_name: l.actor_name,
+      action_type: l.action_type,
+      target_name: l.target_name,
+      details: l.details,
+      created_at: l.created_at,
+    }));
+
+    const logs = await resolveUnknownStudentActorNames(rawLogs);
+
+    return {
+      logs,
+      totalCount: pageRes.count ?? logs.length,
+      totalAllCount: typeCounts.all,
+      typeCounts,
+      page,
+      pageSize,
+    };
+  }
+
+  // 폴백: system_settings 저장소 사용 시
+  const { data: fallbackData } = await supabase
+    .from('system_settings')
+    .select('value')
+    .eq('key', AUDIT_SETTINGS_KEY)
+    .maybeSingle();
+
+  const allFallback: AuditLogEntry[] = fallbackData?.value ? (fallbackData.value as any).logs || [] : [];
+  const typeCounts: Record<string, number> = { all: allFallback.length };
+  allFallback.forEach((l) => {
+    typeCounts[l.action_type] = (typeCounts[l.action_type] || 0) + 1;
+  });
+
+  let filtered = allFallback;
+  if (actionType !== 'all') {
+    filtered = filtered.filter((l) => l.action_type === actionType);
+  }
+  if (rawSearch) {
+    const q = rawSearch.toLowerCase();
+    filtered = filtered.filter(
+      (l) =>
+        (l.actor_name || '').toLowerCase().includes(q) ||
+        (l.target_name || '').toLowerCase().includes(q)
+    );
+  }
+
+  const sliced = await resolveUnknownStudentActorNames(filtered.slice(from, to + 1));
+  return {
+    logs: sliced,
+    totalCount: filtered.length,
+    totalAllCount: allFallback.length,
+    typeCounts,
+    page,
+    pageSize,
+  };
 }
