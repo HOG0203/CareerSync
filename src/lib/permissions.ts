@@ -74,6 +74,12 @@ export async function checkTeachingSupportPermission(targetPath: string): Promis
     return isHomeroom && !isLower;
   }
 
+  // 시험감독 시간표는 기본 권한이 메인관리자에게만 부여됨 (개별 권한 부여 시 허용)
+  if (targetPath === '/teaching-support/exam-proctor') {
+    return false;
+  }
+
   // 기본값: 모든 교직원 및 관리자 접근 허용
+  return true;
   return true;
 }

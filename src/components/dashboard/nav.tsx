@@ -176,7 +176,7 @@ export default function Nav({
         { href: '/teaching-support/weekly-activities', label: '주간교육활동', icon: ClipboardList },
         { href: '/teaching-support/timetable', label: '시간표 조회/관리', icon: CalendarDays },
         { href: '/teaching-support/substitute', label: '결보강 처리', icon: ArrowLeftRight },
-        { href: '/teaching-support/exam-proctor', label: '시험감독', icon: ClipboardList },
+        ...(isMasterAdmin ? [{ href: '/teaching-support/exam-proctor', label: '시험감독', icon: ClipboardList }] : []),
         { href: '/teaching-support/travel-expense', label: '여비정산신청', icon: Car },
       ]
     },
@@ -243,7 +243,7 @@ export default function Nav({
         { href: '/teaching-support/weekly-activities', label: '주간교육활동', icon: ClipboardList },
         { href: '/teaching-support/timetable', label: '시간표 조회/관리', icon: CalendarDays },
         { href: '/teaching-support/substitute', label: '결보강 처리', icon: ArrowLeftRight },
-        { href: '/teaching-support/exam-proctor', label: '시험감독', icon: ClipboardList },
+        ...(isMasterAdmin ? [{ href: '/teaching-support/exam-proctor', label: '시험감독', icon: ClipboardList }] : []),
         { href: '/teaching-support/travel-expense', label: '여비정산신청', icon: Car },
       ]
     },

@@ -6,7 +6,6 @@ import {
   Trophy, 
   User, 
   ChevronRight,
-  Download,
   Loader2,
   RotateCw,
   Settings
@@ -152,10 +151,11 @@ export function GradeSummaryClient({
 
   // 클라이언트 사이드 필터링 (학과, 반, 검색어)
   const filteredData = React.useMemo(() => {
+    const q = searchTerm.trim().toLowerCase();
     let filtered = currentSummaries.filter(s => {
       const matchMajor = selectedMajor === 'all' || s.major === selectedMajor;
       const matchClass = selectedClass === 'all' || s.classInfo === selectedClass;
-      const matchSearch = s.name.includes(searchTerm) || s.number.includes(searchTerm);
+      const matchSearch = !q || s.name.toLowerCase().includes(q) || s.number.toLowerCase().includes(q);
       return matchMajor && matchClass && matchSearch;
     });
 
@@ -638,11 +638,20 @@ export function GradeSummaryClient({
           <span>조회 인원: <span className="text-indigo-600">{filteredData.length}명</span></span>
           <span>전체 평균: <span className="text-indigo-600">{filteredData.length > 0 ? (filteredData.reduce((acc, s) => acc + s.finalScore, 0) / filteredData.length).toFixed(2) : 0}점</span></span>
         </div>
-        <Button variant="ghost" size="sm" className="h-7 text-[10px] gap-1 font-black text-slate-400 hover:text-indigo-600">
-          <Download className="h-3 w-3" /> 엑셀 다운로드 (준비중)
-        </Button>
       </div>
         </>
+      )}
+
+      {isAdmin && (
+        <AchievementWeightsModal
+          isOpen={isWeightsModalOpen}
+          onOpenChange={setIsWeightsModalOpen}
+          initialWeights={weights}
+          onSuccess={() => {
+            refreshAllGrades(activeGrade);
+            router.refresh();
+          }}
+        />
       )}
     </div>
   );

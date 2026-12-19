@@ -1689,6 +1689,16 @@ export interface MyImportedStudentItem {
  * 특정 일괄 등록 카테고리(봉사, 직기초, 취업역량, 예체능/대회)에서
  * 본인(또는 관리자)이 등록한 학생별 데이터 목록을 조회하는 서버 액션
  */
+function asMetaObject(val: unknown): { userId?: string; userName?: string; at?: string } | null {
+  return val && typeof val === 'object' && !Array.isArray(val)
+    ? (val as { userId?: string; userName?: string; at?: string })
+    : null;
+}
+
+function asStringOrUndefined(val: unknown): string | undefined {
+  return typeof val === 'string' && val.length > 0 ? val : undefined;
+}
+
 export async function getMyImportedRecordsAction(
   category: 'volunteer' | 'vocational' | 'employment' | 'arts_contest'
 ): Promise<{
@@ -1697,276 +1707,320 @@ export async function getMyImportedRecordsAction(
   totalItemCount: number;
   error?: string;
 }> {
-  const profile = await getCurrentUserProfile();
-  if (!profile) {
-    return { success: false, records: [], totalItemCount: 0, error: '로그인이 필요합니다.' };
-  }
+  try {
+    const profile = await getCurrentUserProfile();
+    if (!profile) {
+      return { success: false, records: [], totalItemCount: 0, error: '로그인이 필요합니다.' };
+    }
 
-  const isAdmin = profile.role === 'admin';
-  const currentUserId = profile.id;
+    const isAdmin = profile.role === 'admin';
+    const currentUserId = profile.id;
 
-  const settings = await getSystemSettings();
-  const baseYear = settings.baseYear;
+    const [settings, allStudents, currentStore] = await Promise.all([
+      getSystemSettings(),
+      getAllStudentsForMatching(),
+      getEvaluationsStore(),
+    ]);
+    const baseYear = settings.baseYear;
+    const studentMap = new Map<string, any>((allStudents || []).map(s => [s.id, s]));
 
-  const allStudents = await getAllStudentsForMatching();
-  const studentMap = new Map<string, any>(allStudents.map(s => [s.id, s]));
+    const result: MyImportedStudentItem[] = [];
+    let totalItemCount = 0;
 
-  const currentStore = await getEvaluationsStore();
-  const result: MyImportedStudentItem[] = [];
-  let totalItemCount = 0;
+    for (const [studentId, evalData] of Object.entries(currentStore || {})) {
+      if (!evalData || typeof evalData !== 'object') continue;
+      const student = studentMap.get(studentId);
+      if (!student) continue;
 
-  for (const [studentId, evalData] of Object.entries(currentStore)) {
-    const student = studentMap.get(studentId);
-    if (!student) continue;
+      const gradYear = student.graduation_year;
+      const grade = gradYear ? (baseYear + 4 - gradYear) : undefined;
+      const rawClass = String(student.class_info || '').trim();
+      const classInfo = rawClass ? (rawClass.endsWith('반') ? rawClass : `${rawClass}반`) : '';
 
-    const gradYear = student.graduation_year;
-    const grade = gradYear ? (baseYear + 4 - gradYear) : undefined;
-    const rawClass = String(student.class_info || '').trim();
-    const classInfo = rawClass ? (rawClass.endsWith('반') ? rawClass : `${rawClass}반`) : '';
+      // 학생 기본 정보 (카테고리별로 필요한 원시 데이터만 선택 첨부해 페이로드 경량화)
+      const base = {
+        studentId,
+        studentName: String(student.student_name || ''),
+        grade,
+        classInfo,
+        major: String(student.major || ''),
+        studentNumber: String(student.student_number || ''),
+        canDelete: true,
+        ...(category === 'vocational' ? { rawVocationalDetails: evalData.vocational_details } : {}),
+        ...(category === 'volunteer'
+          ? {
+              rawVolunteerHours: {
+                school: Number(evalData.volunteer_school_hours || 0),
+                outside: Number(evalData.volunteer_outside_hours || 0),
+              },
+            }
+          : {}),
+      };
 
-    // 학생 기본 정보 (모든 항목 행에 공통)
-    const base = {
-      studentId,
-      studentName: student.student_name,
-      grade,
-      classInfo,
-      major: student.major,
-      studentNumber: student.student_number,
-      canDelete: true,
-      rawVocationalDetails: evalData.vocational_details,
-      rawVolunteerHours: {
-        school: Number(evalData.volunteer_school_hours || 0),
-        outside: Number(evalData.volunteer_outside_hours || 0),
-      },
-    };
+      if (category === 'volunteer') {
+        // 봉사활동: 학생당 1행
+        const vMeta = asMetaObject(evalData.volunteer_meta);
+        const updatedByMeta = asMetaObject(evalData.updated_by);
+        const school = Number(evalData.volunteer_school_hours || 0);
+        const outside = Number(evalData.volunteer_outside_hours || 0);
+        const hours = school + outside;
+        const isOwner =
+          vMeta?.userId === currentUserId ||
+          updatedByMeta?.userId === currentUserId ||
+          (typeof evalData.updated_by === 'string' && evalData.updated_by === currentUserId);
+        // 관리자이거나, 본인이 등록했거나, 작성자 메타가 없는 과거 공용 데이터도 모두 조회 가능하도록 보장
+        if (hours > 0 && (isAdmin || isOwner || !vMeta?.userId)) {
+          totalItemCount++;
+          const recordDate =
+            asStringOrUndefined(vMeta?.at) ||
+            asStringOrUndefined(updatedByMeta?.at) ||
+            asStringOrUndefined((evalData as any).updated_at) ||
+            asStringOrUndefined((evalData as any).created_at);
+          const recordUser =
+            asStringOrUndefined(vMeta?.userName) ||
+            asStringOrUndefined(updatedByMeta?.userName) ||
+            '기존 등록 데이터';
+          result.push({
+            ...base,
+            rowKey: `${studentId}_volunteer`,
+            summary: [`봉사활동 총 ${hours}시간 (교내 ${school}h / 교외 ${outside}h)`],
+            registeredAt: recordDate,
+            registeredByName: recordUser,
+          });
+        }
 
-    if (category === 'volunteer') {
-      // 봉사활동: 학생당 1행
-      const vMeta = evalData.volunteer_meta;
-      const school = Number(evalData.volunteer_school_hours || 0);
-      const outside = Number(evalData.volunteer_outside_hours || 0);
-      const hours = school + outside;
-      const isOwner = vMeta?.userId === currentUserId || evalData.updated_by?.userId === currentUserId;
-      // 관리자이거나, 본인이 등록했거나, 작성자 메타가 없는 과거 공용 데이터도 모두 조회 가능하도록 보장
-      if (hours > 0 && (isAdmin || isOwner || !vMeta?.userId)) {
-        totalItemCount++;
-        const recordDate = vMeta?.at || evalData.updated_by?.at || (evalData as any).updated_at || (evalData as any).created_at;
-        const recordUser = vMeta?.userName || evalData.updated_by?.userName || '기존 등록 데이터';
-        result.push({
-          ...base,
-          rowKey: `${studentId}_volunteer`,
-          summary: [`봉사활동 총 ${hours}시간 (교내 ${school}h / 교외 ${outside}h)`],
-          registeredAt: recordDate,
-          registeredByName: recordUser,
-        });
-      }
+      } else if (category === 'vocational') {
+        // 직업기초능력: 학년(grade)별로 1행씩
+        const vDetails = (evalData.vocational_details && typeof evalData.vocational_details === 'object')
+          ? evalData.vocational_details
+          : {};
+        for (const gradeKey of ['grade1', 'grade2', 'grade3', 'mock'] as const) {
+          const gData = vDetails[gradeKey];
+          if (gData?.isCompleted) {
+            const gMeta = asMetaObject(gData.created_by);
+            if (isAdmin || gMeta?.userId === currentUserId) {
+              totalItemCount++;
+              const label = gradeKey === 'mock' ? '3학년 모의평가' : `${gradeKey.replace('grade', '')}학년`;
+              result.push({
+                ...base,
+                rowKey: `${studentId}_vocational_${gradeKey}`,
+                summary: [`${label} 등급합: ${gData.gradeSum}등급 (국${gData.korean || 5}, 영${gData.english || 5}, 수${gData.math || 5}, 문${gData.problem || 5})`],
+                registeredAt: asStringOrUndefined(gMeta?.at),
+                registeredByName: asStringOrUndefined(gMeta?.userName),
+              });
+            }
+          }
+        }
 
-    } else if (category === 'vocational') {
-      // 직업기초능력: 학년(grade)별로 1행씩
-      const vDetails = evalData.vocational_details || {};
-      for (const gradeKey of ['grade1', 'grade2', 'grade3', 'mock'] as const) {
-        const gData = vDetails[gradeKey];
-        if (gData?.isCompleted) {
-          const gMeta = gData.created_by;
-          if (isAdmin || gMeta?.userId === currentUserId) {
+      } else if (category === 'employment') {
+        // 취업역량: 세부 항목별로 각각 1행
+        const eDetails = (evalData.employment_details && typeof evalData.employment_details === 'object')
+          ? evalData.employment_details
+          : {};
+
+        // 1. 산학교육 (배열 → 항목 하나당 1행)
+        const industryEduList = Array.isArray(eDetails.industry_edu_list) ? eDetails.industry_edu_list : [];
+        industryEduList.forEach((item: any, idx: number) => {
+          if (!item || typeof item !== 'object') return;
+          if (isAdmin || item.created_by?.userId === currentUserId) {
             totalItemCount++;
-            const label = gradeKey === 'mock' ? '3학년 모의평가' : `${gradeKey.replace('grade', '')}학년`;
+            const formattedDate = formatExcelDate(item.dateOrTerm);
             result.push({
               ...base,
-              rowKey: `${studentId}_vocational_${gradeKey}`,
-              summary: [`${label} 등급합: ${gData.gradeSum}등급 (국${gData.korean || 5}, 영${gData.english || 5}, 수${gData.math || 5}, 문${gData.problem || 5})`],
-              registeredAt: gMeta?.at,
-              registeredByName: gMeta?.userName,
+              rowKey: `${studentId}_industry_edu_${idx}`,
+              summary: [`산학교육: ${item.title || ''}${formattedDate ? ` (${formattedDate})` : ''}`],
+              registeredAt: item.created_by?.at,
+              registeredByName: item.created_by?.userName,
+              rawItemData: { type: 'industry_edu', title: String(item.title || ''), dateOrTerm: formattedDate || '', idx },
+            });
+          }
+        });
+
+        // 2. 취업코스 (학기별 1행)
+        if (eDetails.career_courses && typeof eDetails.career_courses === 'object') {
+          Object.entries(eDetails.career_courses).forEach(([term, course]) => {
+            const meta = eDetails.career_courses_meta?.[term];
+            if (isAdmin || meta?.userId === currentUserId) {
+              totalItemCount++;
+              result.push({
+                ...base,
+                rowKey: `${studentId}_career_courses_${term}`,
+                summary: [`취업코스: ${term}학기 [${course}]`],
+                registeredAt: meta?.at,
+                registeredByName: meta?.userName,
+                rawItemData: { type: 'career_courses', course: String(course || ''), term },
+              });
+            }
+          });
+        }
+
+        // 3. 심화동아리 (학년별 1행)
+        if (eDetails.major_clubs && typeof eDetails.major_clubs === 'object') {
+          Object.entries(eDetails.major_clubs).forEach(([g, club]) => {
+            const meta = eDetails.major_clubs_meta?.[g];
+            if (isAdmin || meta?.userId === currentUserId) {
+              totalItemCount++;
+              result.push({
+                ...base,
+                rowKey: `${studentId}_major_clubs_${g}`,
+                summary: [`심화동아리: ${g}학년 [${club}]`],
+                registeredAt: meta?.at,
+                registeredByName: meta?.userName,
+                rawItemData: { type: 'major_clubs', club: String(club || ''), grade: g },
+              });
+            }
+          });
+        }
+
+        // 4. 기능경기대회 (1행)
+        if (eDetails.skills_contest?.name) {
+          const meta = eDetails.skills_contest.created_by;
+          if (isAdmin || meta?.userId === currentUserId) {
+            totalItemCount++;
+            result.push({
+              ...base,
+              rowKey: `${studentId}_skills_contest`,
+              summary: [`기능대회: ${eDetails.skills_contest.name} (${eDetails.skills_contest.level === 'national' ? '전국' : '지방'})`],
+              registeredAt: meta?.at,
+              registeredByName: meta?.userName,
+              rawItemData: { type: 'skills_contest', name: String(eDetails.skills_contest.name || ''), level: eDetails.skills_contest.level || 'local' },
             });
           }
         }
-      }
 
-    } else if (category === 'employment') {
-      // 취업역량: 세부 항목별로 각각 1행
-      const eDetails = evalData.employment_details || {};
+        // 5. 현장실습 (1행)
+        if (eDetails.field_training?.company) {
+          const meta = eDetails.field_training.created_by;
+          if (isAdmin || meta?.userId === currentUserId) {
+            totalItemCount++;
+            result.push({
+              ...base,
+              rowKey: `${studentId}_field_training`,
+              summary: [`현장실습: ${eDetails.field_training.company}`],
+              registeredAt: meta?.at,
+              registeredByName: meta?.userName,
+              rawItemData: { type: 'field_training', company: String(eDetails.field_training.company || '') },
+            });
+          }
+        }
 
-      // 1. 산학교육 (배열 → 항목 하나당 1행)
-      (eDetails.industry_edu_list || []).forEach((item: any, idx: number) => {
-        if (isAdmin || item.created_by?.userId === currentUserId) {
-          totalItemCount++;
-          const formattedDate = formatExcelDate(item.dateOrTerm);
-          result.push({
-            ...base,
-            rowKey: `${studentId}_industry_edu_${idx}`,
-            summary: [`산학교육: ${item.title}${formattedDate ? ` (${formattedDate})` : ''}`],
-            registeredAt: item.created_by?.at,
-            registeredByName: item.created_by?.userName,
-            rawItemData: { type: 'industry_edu', title: item.title || '', dateOrTerm: formattedDate || '', idx },
+        // 6. 도제 OJT (학기별 1행)
+        if (eDetails.apprenticeship && typeof eDetails.apprenticeship === 'object') {
+          Object.entries(eDetails.apprenticeship).forEach(([term, comp]) => {
+            const meta = eDetails.apprenticeship_meta?.[term];
+            if (isAdmin || meta?.userId === currentUserId) {
+              totalItemCount++;
+              result.push({
+                ...base,
+                rowKey: `${studentId}_apprenticeship_${term}`,
+                summary: [`도제 OJT: ${term} [${comp}]`],
+                registeredAt: meta?.at,
+                registeredByName: meta?.userName,
+                rawItemData: { type: 'apprenticeship', company: String(comp || ''), term },
+              });
+            }
           });
         }
-      });
 
-      // 2. 취업코스 (학기별 1행)
-      Object.entries(eDetails.career_courses || {}).forEach(([term, course]) => {
-        const meta = eDetails.career_courses_meta?.[term];
-        if (isAdmin || meta?.userId === currentUserId) {
-          totalItemCount++;
-          result.push({
-            ...base,
-            rowKey: `${studentId}_career_courses_${term}`,
-            summary: [`취업코스: ${term}학기 [${course}]`],
-            registeredAt: meta?.at,
-            registeredByName: meta?.userName,
-            rawItemData: { type: 'career_courses', course: String(course || ''), term },
-          });
+        // 7. 조기취업 (1행)
+        if (eDetails.employed_early?.company) {
+          const meta = eDetails.employed_early.created_by;
+          if (isAdmin || meta?.userId === currentUserId) {
+            totalItemCount++;
+            result.push({
+              ...base,
+              rowKey: `${studentId}_employed_early`,
+              summary: [`조기취업: ${eDetails.employed_early.company}`],
+              registeredAt: meta?.at,
+              registeredByName: meta?.userName,
+              rawItemData: { type: 'employed_early', company: String(eDetails.employed_early.company || '') },
+            });
+          }
         }
-      });
 
-      // 3. 심화동아리 (학년별 1행)
-      Object.entries(eDetails.major_clubs || {}).forEach(([g, club]) => {
-        const meta = eDetails.major_clubs_meta?.[g];
-        if (isAdmin || meta?.userId === currentUserId) {
-          totalItemCount++;
-          result.push({
-            ...base,
-            rowKey: `${studentId}_major_clubs_${g}`,
-            summary: [`심화동아리: ${g}학년 [${club}]`],
-            registeredAt: meta?.at,
-            registeredByName: meta?.userName,
-            rawItemData: { type: 'major_clubs', club: String(club || ''), grade: g },
-          });
-        }
-      });
+      } else if (category === 'arts_contest') {
+        // 예체능/대회: 항목별 1행
+        const aDetails = (evalData.arts_contest_details && typeof evalData.arts_contest_details === 'object')
+          ? evalData.arts_contest_details
+          : {};
 
-      // 4. 기능경기대회 (1행)
-      if (eDetails.skills_contest?.name) {
-        const meta = eDetails.skills_contest.created_by;
-        if (isAdmin || meta?.userId === currentUserId) {
-          totalItemCount++;
-          result.push({
-            ...base,
-            rowKey: `${studentId}_skills_contest`,
-            summary: [`기능대회: ${eDetails.skills_contest.name} (${eDetails.skills_contest.level === 'national' ? '전국' : '지방'})`],
-            registeredAt: meta?.at,
-            registeredByName: meta?.userName,
-            rawItemData: { type: 'skills_contest', name: eDetails.skills_contest.name || '', level: eDetails.skills_contest.level || 'local' },
-          });
-        }
-      }
+        // 1. 대회 실적 (배열 → 항목 하나당 1행)
+        const contestList = Array.isArray(aDetails.contest_list) ? aDetails.contest_list : [];
+        contestList.forEach((item: any, idx: number) => {
+          if (!item || typeof item !== 'object') return;
+          if (isAdmin || item.created_by?.userId === currentUserId) {
+            totalItemCount++;
+            const formattedDate = formatExcelDate(item.dateOrTerm);
+            let itemCat = String(item.category || '교내대회');
+            if (itemCat.includes('교외')) itemCat = '교외대회';
+            else if (itemCat.includes('교내')) itemCat = '교내대회';
+            const typeLabel = item.type === 'award' 
+              ? `입상 - ${item.award || '1점'}` 
+              : `참가${item.award && item.award !== '참가' ? ` - ${item.award}` : ' - 0.5점'}`;
+            result.push({
+              ...base,
+              rowKey: `${studentId}_contest_${idx}`,
+              summary: [`대회 실적: [${itemCat}] ${item.title || ''} (${typeLabel})${formattedDate ? ` [${formattedDate}]` : ''}`],
+              registeredAt: item.created_by?.at,
+              registeredByName: item.created_by?.userName,
+              rawItemData: { 
+                type: 'contest', 
+                category: itemCat, 
+                title: String(item.title || ''), 
+                contestType: item.type || 'award', 
+                award: String(item.award || (item.type === 'award' ? '입상' : '참가')), 
+                dateOrTerm: formattedDate || '',
+                idx 
+              },
+            });
+          }
+        });
 
-      // 5. 현장실습 (1행)
-      if (eDetails.field_training?.company) {
-        const meta = eDetails.field_training.created_by;
-        if (isAdmin || meta?.userId === currentUserId) {
-          totalItemCount++;
-          result.push({
-            ...base,
-            rowKey: `${studentId}_field_training`,
-            summary: [`현장실습: ${eDetails.field_training.company}`],
-            registeredAt: meta?.at,
-            registeredByName: meta?.userName,
-            rawItemData: { type: 'field_training', company: eDetails.field_training.company || '' },
-          });
-        }
-      }
-
-      // 6. 도제 OJT (학기별 1행)
-      Object.entries(eDetails.apprenticeship || {}).forEach(([term, comp]) => {
-        const meta = eDetails.apprenticeship_meta?.[term];
-        if (isAdmin || meta?.userId === currentUserId) {
-          totalItemCount++;
-          result.push({
-            ...base,
-            rowKey: `${studentId}_apprenticeship_${term}`,
-            summary: [`도제 OJT: ${term} [${comp}]`],
-            registeredAt: meta?.at,
-            registeredByName: meta?.userName,
-            rawItemData: { type: 'apprenticeship', company: String(comp || ''), term },
-          });
-        }
-      });
-
-      // 7. 조기취업 (1행)
-      if (eDetails.employed_early?.company) {
-        const meta = eDetails.employed_early.created_by;
-        if (isAdmin || meta?.userId === currentUserId) {
-          totalItemCount++;
-          result.push({
-            ...base,
-            rowKey: `${studentId}_employed_early`,
-            summary: [`조기취업: ${eDetails.employed_early.company}`],
-            registeredAt: meta?.at,
-            registeredByName: meta?.userName,
-            rawItemData: { type: 'employed_early', company: eDetails.employed_early.company || '' },
+        // 2. 운동부/관악부 (학기별 1행)
+        if (aDetails.arts_sports && typeof aDetails.arts_sports === 'object') {
+          Object.entries(aDetails.arts_sports).forEach(([term, dept]) => {
+            const meta = aDetails.arts_sports_meta?.[term];
+            if (isAdmin || meta?.userId === currentUserId) {
+              totalItemCount++;
+              result.push({
+                ...base,
+                rowKey: `${studentId}_arts_sports_${term}`,
+                summary: [`예체능: ${term}학기 [${dept}]`],
+                registeredAt: meta?.at,
+                registeredByName: meta?.userName,
+                rawItemData: { type: 'arts_sports', dept: String(dept || ''), term },
+              });
+            }
           });
         }
       }
-
-    } else if (category === 'arts_contest') {
-      // 예체능/대회: 항목별 1행
-      const aDetails = evalData.arts_contest_details || {};
-
-      // 1. 대회 실적 (배열 → 항목 하나당 1행)
-      (aDetails.contest_list || []).forEach((item: any, idx: number) => {
-        if (isAdmin || item.created_by?.userId === currentUserId) {
-          totalItemCount++;
-          const formattedDate = formatExcelDate(item.dateOrTerm);
-          let itemCat = item.category || '교내대회';
-          if (itemCat.includes('교외')) itemCat = '교외대회';
-          else if (itemCat.includes('교내')) itemCat = '교내대회';
-          const typeLabel = item.type === 'award' 
-            ? `입상 - ${item.award || '1점'}` 
-            : `참가${item.award && item.award !== '참가' ? ` - ${item.award}` : ' - 0.5점'}`;
-          result.push({
-            ...base,
-            rowKey: `${studentId}_contest_${idx}`,
-            summary: [`대회 실적: [${itemCat}] ${item.title} (${typeLabel})${formattedDate ? ` [${formattedDate}]` : ''}`],
-            registeredAt: item.created_by?.at,
-            registeredByName: item.created_by?.userName,
-            rawItemData: { 
-              type: 'contest', 
-              category: itemCat, 
-              title: item.title || '', 
-              contestType: item.type || 'award', 
-              award: item.award || (item.type === 'award' ? '입상' : '참가'), 
-              dateOrTerm: formattedDate || '',
-              idx 
-            },
-          });
-        }
-      });
-
-      // 2. 운동부/관악부 (학기별 1행)
-      Object.entries(aDetails.arts_sports || {}).forEach(([term, dept]) => {
-        const meta = aDetails.arts_sports_meta?.[term];
-        if (isAdmin || meta?.userId === currentUserId) {
-          totalItemCount++;
-          result.push({
-            ...base,
-            rowKey: `${studentId}_arts_sports_${term}`,
-            summary: [`예체능: ${term}학기 [${dept}]`],
-            registeredAt: meta?.at,
-            registeredByName: meta?.userName,
-            rawItemData: { type: 'arts_sports', dept: String(dept || ''), term },
-          });
-        }
-      });
     }
 
+    // 등록 일시 내림차순 정렬 (최근 등록 순)
+    result.sort((a, b) => {
+      const dateA = a.registeredAt ? new Date(a.registeredAt).getTime() : 0;
+      const dateB = b.registeredAt ? new Date(b.registeredAt).getTime() : 0;
+      if (dateB !== dateA) return dateB - dateA;
+      // 같은 시각이면 학년 > 반 > 번호 순
+      if ((b.grade || 0) !== (a.grade || 0)) return (b.grade || 0) - (a.grade || 0);
+      if (a.classInfo !== b.classInfo) return a.classInfo.localeCompare(b.classInfo);
+      return Number(a.studentNumber) - Number(b.studentNumber);
+    });
+
+    return {
+      success: true,
+      records: result,
+      totalItemCount,
+    };
+  } catch (err: any) {
+    console.error('Error in getMyImportedRecordsAction:', err);
+    return {
+      success: false,
+      records: [],
+      totalItemCount: 0,
+      error: err?.message || '등록 내역 조회 중 오류가 발생했습니다.',
+    };
   }
-
-  // 등록 일시 내림차순 정렬 (최근 등록 순)
-  result.sort((a, b) => {
-    const dateA = a.registeredAt ? new Date(a.registeredAt).getTime() : 0;
-    const dateB = b.registeredAt ? new Date(b.registeredAt).getTime() : 0;
-    if (dateB !== dateA) return dateB - dateA;
-    // 같은 시각이면 학년 > 반 > 번호 순
-    if ((b.grade || 0) !== (a.grade || 0)) return (b.grade || 0) - (a.grade || 0);
-    if (a.classInfo !== b.classInfo) return a.classInfo.localeCompare(b.classInfo);
-    return Number(a.studentNumber) - Number(b.studentNumber);
-  });
-
-  return {
-    success: true,
-    records: result,
-    totalItemCount,
-  };
 }
 
 /**

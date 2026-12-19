@@ -1,4 +1,5 @@
 import { getCurrentUserProfile } from '@/lib/data';
+import { getCachedCustomPermissionsMap } from '@/lib/permissions';
 import { getSystemSettings, getCachedMasterCertificates } from '@/app/(dashboard)/admin/settings/actions';
 import { redirect } from 'next/navigation';
 import { getCachedCertificateSummaries } from './actions';
@@ -11,16 +12,22 @@ export default async function CertificateSummaryPage({
 }: {
   searchParams: Promise<{ grade?: string }>;
 }) {
-  // 1. 프로필, 시스템 설정, 마스터 자격증, 검색 파라미터 1회 완전 동시 병렬 패칭
-  const [profile, settings, masterCertificates, params] = await Promise.all([
+  // 1. 프로필, 시스템 설정, 마스터 자격증, 개별 메뉴 권한, 검색 파라미터 1회 완전 동시 병렬 패칭
+  const [profile, settings, masterCertificates, permMap, params] = await Promise.all([
     getCurrentUserProfile(),
     getSystemSettings(),
     getCachedMasterCertificates(),
+    getCachedCustomPermissionsMap(),
     searchParams,
   ]);
 
-  // 관리자, 교직원 권한 확인
+  // 관리자, 교직원 권한 확인 (+ 개별 메뉴 권한 확인)
   if (!profile || (profile.role !== 'admin' && profile.role !== 'teacher')) {
+    redirect('/dashboard');
+  }
+
+  const userPerms = permMap[profile.id];
+  if (Array.isArray(userPerms) && !userPerms.includes('/admin/certification/certificates')) {
     redirect('/dashboard');
   }
 

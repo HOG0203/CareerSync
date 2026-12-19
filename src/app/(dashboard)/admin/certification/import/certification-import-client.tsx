@@ -1,6 +1,7 @@
 'use client';
 
 import * as React from 'react';
+import { usePathname, useRouter } from 'next/navigation';
 import { VolunteerImportCard } from './volunteer-import-card';
 import { VocationalImportCard } from './vocational-import-card';
 import { EmploymentImportCard } from './employment-import-card';
@@ -17,16 +18,20 @@ interface CertificationImportClientProps {
   isAdmin: boolean;
   userProfile: any;
   baseYear: number;
+  initialTab?: string;
 }
 
 export function CertificationImportClient({
   isAdmin,
   userProfile,
   baseYear,
+  initialTab = 'volunteer',
 }: CertificationImportClientProps) {
-  const [activeTab, setActiveTab] = React.useState('volunteer');
+  const router = useRouter();
+  const pathname = usePathname();
+  const [activeTab, setActiveTab] = React.useState(initialTab);
   // 방문한 탭만 로드하여 최초 페이지 진입 시 불필요한 대용량 DB 쿼리 동시 실행 방지 (5~10배 속도 향상)
-  const [visitedTabs, setVisitedTabs] = React.useState<Set<string>>(new Set(['volunteer']));
+  const [visitedTabs, setVisitedTabs] = React.useState<Set<string>>(() => new Set([initialTab]));
 
   const handleTabChange = (newTab: string) => {
     setActiveTab(newTab);
@@ -35,6 +40,14 @@ export function CertificationImportClient({
       next.add(newTab);
       return next;
     });
+    const params = new URLSearchParams(window.location.search);
+    if (newTab === 'volunteer') {
+      params.delete('tab');
+    } else {
+      params.set('tab', newTab);
+    }
+    const qs = params.toString();
+    router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
   };
 
   return (

@@ -103,13 +103,13 @@ export function getDefaultRoutesForUser(profile: any, subAdminList: string[] = [
       return ALL_SYSTEM_MENU_GROUPS.flatMap(g => g.items.map(i => i.href));
     }
     if (isSubAdmin) {
-      // 서브관리자는 기본 권한에서 '로그인 및 활동 이력', '작업 이력 관리'를 제외 (시스템 설정, 사용자 관리, 추천/선발 등 포함)
+      // 서브관리자는 기본 권한에서 '로그인 및 활동 이력', '작업 이력 관리', '시험감독'을 제외
       return ALL_SYSTEM_MENU_GROUPS.flatMap(g => g.items.map(i => i.href))
-        .filter(href => href !== '/admin/login-history' && href !== '/admin/audit-logs');
+        .filter(href => href !== '/admin/login-history' && href !== '/admin/audit-logs' && href !== '/teaching-support/exam-proctor');
     }
-    // 일반 관리자는 기본 권한에서 로그인 및 활동 이력, 작업 이력 관리, 시스템 설정 제외 (내신등급 계산, 추천/선발 등 포함)
+    // 일반 관리자는 기본 권한에서 로그인 및 활동 이력, 작업 이력 관리, 시스템 설정, 시험감독 제외
     return ALL_SYSTEM_MENU_GROUPS.flatMap(g => g.items.map(i => i.href))
-      .filter(href => href !== '/admin/login-history' && href !== '/admin/audit-logs' && href !== '/admin/settings');
+      .filter(href => href !== '/admin/login-history' && href !== '/admin/audit-logs' && href !== '/admin/settings' && href !== '/teaching-support/exam-proctor');
   }
   if (profile?.role === 'student') {
     return ['/student/certification', '/student/merit-demerit'];
@@ -133,7 +133,6 @@ export function getDefaultRoutesForUser(profile: any, subAdminList: string[] = [
     '/teaching-support/weekly-activities',
     '/teaching-support/timetable',
     '/teaching-support/substitute',
-    '/teaching-support/exam-proctor',
     '/teaching-support/travel-expense',
   ];
 
@@ -187,7 +186,7 @@ export function UserPermissionsModal({
         setSelectedRoutes(getDefaultRoutesForUser(profile, subAdminList, masterUsername));
       }
     }
-  }, [isOpen, profile, customPermissionsMap, subAdminList]);
+  }, [isOpen, profile, customPermissionsMap, subAdminList, masterUsername]);
 
   if (!profile) return null;
 

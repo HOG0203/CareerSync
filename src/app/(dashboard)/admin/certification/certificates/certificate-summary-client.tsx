@@ -71,6 +71,7 @@ export function CertificateSummaryClient({
   }, [initialSummaries, currentGrade]);
 
   const [searchTerm, setSearchText] = React.useState('');
+  const [certFilter, setCertFilter] = React.useState<'all' | 'has_cert' | 'no_cert'>('all');
   const [selectedMajor, setSelectedMajor] = React.useState(() => {
     if (!isAdmin && userProfile?.role === 'teacher' && userProfile?.assigned_major) {
       return userProfile.assigned_major;
@@ -149,7 +150,11 @@ export function CertificateSummaryClient({
         (s.name && s.name.toLowerCase().includes(termLower)) ||
         (s.number && s.number.toLowerCase().includes(termLower)) ||
         (s.certificates && s.certificates.some(cert => cert.toLowerCase().includes(termLower)));
-      return matchMajor && matchClass && matchSearch;
+      const matchCertFilter =
+        certFilter === 'all' ||
+        (certFilter === 'has_cert' && (s.certificates?.length || 0) > 0) ||
+        (certFilter === 'no_cert' && (s.certificates?.length || 0) === 0);
+      return matchMajor && matchClass && matchSearch && matchCertFilter;
     });
 
     // 학번 순으로 정렬
@@ -169,12 +174,12 @@ export function CertificateSummaryClient({
     });
 
     return filtered;
-  }, [currentSummaries, searchTerm, selectedMajor, selectedClass]);
+  }, [currentSummaries, searchTerm, selectedMajor, selectedClass, certFilter]);
 
   // 필터 변경 시 1페이지로 리셋
   React.useEffect(() => {
     setCurrentPage(1);
-  }, [searchTerm, selectedMajor, selectedClass]);
+  }, [searchTerm, selectedMajor, selectedClass, certFilter]);
 
   const paginatedData = React.useMemo(() => {
     const startIndex = (currentPage - 1) * PAGE_SIZE;
@@ -315,6 +320,29 @@ export function CertificateSummaryClient({
             </Button>
           </div>
 
+
+          {/* 취득 여부 필터 */}
+          <div className="flex items-center gap-1 bg-white p-1 rounded-xl border border-slate-200 shadow-sm shrink-0">
+            {([
+              { key: 'all', label: '전체' },
+              { key: 'has_cert', label: '취득자' },
+              { key: 'no_cert', label: '미취득자' },
+            ] as const).map(opt => (
+              <Button
+                key={opt.key}
+                type="button"
+                variant={certFilter === opt.key ? 'secondary' : 'ghost'}
+                size="sm"
+                onClick={() => setCertFilter(opt.key)}
+                className={cn(
+                  "h-7 sm:h-8 px-2.5 text-xs font-bold",
+                  certFilter === opt.key && (opt.key === 'no_cert' ? "text-rose-700 bg-rose-50" : "text-indigo-600 bg-indigo-50")
+                )}
+              >
+                {opt.label}
+              </Button>
+            ))}
+          </div>
 
           {/* 학과 필터 */}
           <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0 no-scrollbar max-w-full">

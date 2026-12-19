@@ -123,6 +123,8 @@ export function AttendanceTableClient({
   });
 
   const [selectedStudentId, setSelectedStudentId] = React.useState<string | null>(null);
+  const [onlyUnexcused, setOnlyUnexcused] = React.useState(false);
+  const [sortBy, setSortBy] = React.useState<'default' | 'unexcused_desc'>('default');
 
   const handleGradeChange = async (targetGradeNum: number) => {
     if (targetGradeNum === activeGrade) return;
@@ -217,13 +219,23 @@ export function AttendanceTableClient({
       }
     });
 
+    const q = searchTerm.trim().toLowerCase();
+    const getUnexcusedTotal = (g: StudentAttendanceGroup) =>
+      g.stats.unexcused.absent + g.stats.unexcused.late + g.stats.unexcused.early + g.stats.unexcused.out;
+
     // 클라이언트 필터링 및 정렬
     return Object.values(groups).filter(g => {
       const matchMajor = selectedMajor === 'all' || g.major === selectedMajor;
       const matchClass = selectedClass === 'all' || g.classInfo === selectedClass;
-      const matchSearch = g.name.includes(searchTerm) || g.number.includes(searchTerm);
-      return matchMajor && matchClass && matchSearch;
+      const matchSearch = !q || g.name.toLowerCase().includes(q) || g.number.toLowerCase().includes(q);
+      const matchUnexcused = !onlyUnexcused || g.hasAnyUnexcused;
+      return matchMajor && matchClass && matchSearch && matchUnexcused;
     }).sort((a, b) => {
+      if (sortBy === 'unexcused_desc') {
+        const diff = getUnexcusedTotal(b) - getUnexcusedTotal(a);
+        if (diff !== 0) return diff;
+      }
+
       // 학과 순 정렬
       const idxA = MAJOR_SORT_ORDER.indexOf(a.major);
       const idxB = MAJOR_SORT_ORDER.indexOf(b.major);
@@ -237,7 +249,7 @@ export function AttendanceTableClient({
       // 번호 순 정렬
       return parseInt(a.number || '0') - parseInt(b.number || '0');
     });
-  }, [currentData, selectedMajor, selectedClass, searchTerm]);
+  }, [currentData, selectedMajor, selectedClass, searchTerm, onlyUnexcused, sortBy]);
 
   const majors = React.useMemo(() => {
     const set = new Set(currentData.map(d => d.students?.major).filter(Boolean));
@@ -317,6 +329,34 @@ export function AttendanceTableClient({
           </div>
 
 
+
+          {/* 미인정 보유자 필터 & 정렬 */}
+          <div className="flex items-center gap-1.5 shrink-0">
+            <Button
+              type="button"
+              variant={onlyUnexcused ? "destructive" : "outline"}
+              size="sm"
+              onClick={() => setOnlyUnexcused(prev => !prev)}
+              className={cn(
+                "h-7 sm:h-8 text-xs font-bold rounded-lg shrink-0",
+                !onlyUnexcused && "border-rose-200 text-rose-700 hover:bg-rose-50"
+              )}
+            >
+              미인정 보유자만
+            </Button>
+            <Button
+              type="button"
+              variant={sortBy === 'unexcused_desc' ? "secondary" : "outline"}
+              size="sm"
+              onClick={() => setSortBy(prev => prev === 'unexcused_desc' ? 'default' : 'unexcused_desc')}
+              className={cn(
+                "h-7 sm:h-8 text-xs font-bold rounded-lg shrink-0",
+                sortBy === 'unexcused_desc' && "bg-indigo-50 text-indigo-700 border-indigo-200"
+              )}
+            >
+              {sortBy === 'unexcused_desc' ? '미인정 많은순 ✓' : '미인정 많은순'}
+            </Button>
+          </div>
 
           {/* 학과 필터 */}
           <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0 no-scrollbar max-w-full">

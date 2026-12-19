@@ -3,6 +3,7 @@ import {
   getCurrentUserProfile, 
   getCachedYearlyRankingsSummary
 } from '@/lib/data';
+import { getCachedCustomPermissionsMap } from '@/lib/permissions';
 import { getSystemSettings } from '@/app/(dashboard)/admin/settings/actions';
 import { redirect } from 'next/navigation';
 import { GradeSummaryClient } from './grade-summary-client';
@@ -14,16 +15,22 @@ export default async function CertificationPage({
 }: {
   searchParams: Promise<{ grade?: string }>;
 }) {
-  // 1. 프로필, 시스템 설정, 가중치, 파라미터 1회 완전 동시 병렬 패칭
-  const [profile, settings, weights, params] = await Promise.all([
+  // 1. 프로필, 시스템 설정, 가중치, 개별 메뉴 권한, 파라미터 1회 완전 동시 병렬 패칭
+  const [profile, settings, weights, permMap, params] = await Promise.all([
     getCurrentUserProfile(),
     getSystemSettings(),
     getAchievementScores(),
+    getCachedCustomPermissionsMap(),
     searchParams,
   ]);
 
-  // 관리자, 교직원 접근 가능
+  // 관리자, 교직원 접근 가능 (+ 개별 메뉴 권한 확인)
   if (!profile || (profile.role !== 'admin' && profile.role !== 'teacher')) {
+    redirect('/dashboard');
+  }
+
+  const userPerms = permMap[profile.id];
+  if (Array.isArray(userPerms) && !userPerms.includes('/admin/certification/grades')) {
     redirect('/dashboard');
   }
 

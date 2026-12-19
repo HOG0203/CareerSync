@@ -1,4 +1,5 @@
 import { getCurrentUserProfile } from '@/lib/data';
+import { getCachedCustomPermissionsMap } from '@/lib/permissions';
 import { getSystemSettings } from '@/app/(dashboard)/admin/settings/actions';
 import { redirect } from 'next/navigation';
 import { getCachedAllAttendanceRecords } from './actions';
@@ -11,14 +12,20 @@ export default async function AttendanceSummaryPage({
 }: {
   searchParams: Promise<{ grade?: string }>;
 }) {
-  // 1. 프로필, 시스템 설정, 파라미터 1회 완전 동시 병렬 패칭
-  const [profile, settings, params] = await Promise.all([
+  // 1. 프로필, 시스템 설정, 개별 메뉴 권한, 파라미터 1회 완전 동시 병렬 패칭
+  const [profile, settings, permMap, params] = await Promise.all([
     getCurrentUserProfile(),
     getSystemSettings(),
+    getCachedCustomPermissionsMap(),
     searchParams,
   ]);
 
   if (!profile || (profile.role !== 'admin' && profile.role !== 'teacher')) {
+    redirect('/dashboard');
+  }
+
+  const userPerms = permMap[profile.id];
+  if (Array.isArray(userPerms) && !userPerms.includes('/admin/certification/attendance')) {
     redirect('/dashboard');
   }
 
