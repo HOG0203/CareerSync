@@ -1,6 +1,7 @@
 import React from 'react';
 import { redirect } from 'next/navigation';
 import { getCurrentUserProfile } from '@/lib/data';
+import { getCachedCustomPermissionsMap } from '@/lib/permissions';
 import { getSystemSettings } from '@/app/(dashboard)/admin/settings/actions';
 import { getCachedStudentAccountsStore } from '@/lib/student-accounts';
 import { createAdminClient } from '@/lib/supabase/server';
@@ -16,14 +17,20 @@ export const metadata = {
 
 
 export default async function StudentAccountsPage() {
-  // 1. 프로필, 시스템 설정, 계정 메타데이터 스토어 1회 완전 동시 병렬 패칭
-  const [profile, settings, accountsStore] = await Promise.all([
+  // 1. 프로필, 시스템 설정, 계정 메타데이터 스토어, 개별 메뉴 권한 1회 완전 동시 병렬 패칭
+  const [profile, settings, accountsStore, permMap] = await Promise.all([
     getCurrentUserProfile(),
     getSystemSettings(),
     getCachedStudentAccountsStore(),
+    getCachedCustomPermissionsMap(),
   ]);
 
   if (!profile || (profile.role !== 'admin' && profile.role !== 'teacher')) {
+    redirect('/dashboard');
+  }
+
+  const userPerms = permMap[profile.id];
+  if (Array.isArray(userPerms) && !userPerms.includes('/student-accounts')) {
     redirect('/dashboard');
   }
 

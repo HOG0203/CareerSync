@@ -42,13 +42,18 @@ async function AdminStudentsPageContent({
   }
 
   // 학사학년도(AY)와 학년(Grade) 기반 졸업연도 계산
-  const ay = params.ay ? parseInt(params.ay) : settings.baseYear;
-  const grade = params.grade ? parseInt(params.grade) : 3;
+  const parsedAy = params.ay ? parseInt(params.ay, 10) : NaN;
+  const ay = Number.isFinite(parsedAy) && parsedAy > 2000 ? parsedAy : settings.baseYear;
+  const parsedGrade = params.grade ? parseInt(params.grade, 10) : NaN;
+  const grade = Number.isFinite(parsedGrade) && parsedGrade >= 1 && parsedGrade <= 3 ? parsedGrade : 3;
   const calculatedGradYear = (ay + (4 - grade)).toString();
 
   // 선택된 필터값 결정
   const defaultGradYear = (settings.baseYear + 1).toString();
-  const selectedYear = params.year || calculatedGradYear || defaultGradYear;
+  const parsedYearParam = params.year ? parseInt(params.year, 10) : NaN;
+  const selectedYear = Number.isFinite(parsedYearParam) && parsedYearParam > 2000
+    ? parsedYearParam.toString()
+    : (calculatedGradYear || defaultGradYear);
   const selectedMajor = params.major || 'all';
   const selectedClass = params.class || 'all';
   const selectedStatus = params.status || 'all';

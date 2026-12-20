@@ -1,5 +1,7 @@
 import { Metadata } from 'next';
+import { redirect } from 'next/navigation';
 import { getCachedLaborEducationData, getCachedGraduationYears, getCachedTeacherProfiles, StudentEmploymentData, getCurrentUserProfile } from '@/lib/data';
+import { getCachedCustomPermissionsMap } from '@/lib/permissions';
 import { cn } from '@/lib/utils';
 import LaborEducationFilters from './labor-education-filters';
 import { getSystemSettings } from '@/app/(dashboard)/admin/settings/actions';
@@ -67,28 +69,46 @@ async function LaborEducationPageContent({
 }) {
   const params = searchParams;
 
-  const [graduationYears, settings, profile, teacherProfiles] = await Promise.all([
+  const [graduationYears, settings, profile, teacherProfiles, permMap] = await Promise.all([
     getCachedGraduationYears(),
     getSystemSettings(),
     getCurrentUserProfile(),
-    getCachedTeacherProfiles()
+    getCachedTeacherProfiles(),
+    getCachedCustomPermissionsMap(),
   ]);
 
-  const isAdmin = profile?.role === 'admin';
+  if (!profile) {
+    redirect('/login');
+  }
+  if (profile.role !== 'admin' && profile.role !== 'teacher') {
+    redirect('/dashboard');
+  }
+
+  const userPerms = permMap[profile.id];
+  if (Array.isArray(userPerms) && !userPerms.includes('/labor-education')) {
+    redirect('/dashboard');
+  }
+
+  const isAdmin = profile.role === 'admin';
 
   // 담임 교사인 경우 해당 학년과 현재 학사학년도를 기본값으로 설정
   const defaultAY = settings.baseYear;
   let defaultGrade = 3;
-  if (profile?.role === 'teacher' && profile.assigned_grade) {
+  if (profile.role === 'teacher' && profile.assigned_grade) {
     defaultGrade = profile.assigned_grade;
   }
 
-  const ay = params.ay ? parseInt(params.ay) : defaultAY;
-  const grade = params.grade ? parseInt(params.grade) : defaultGrade;
+  const parsedAy = params.ay ? parseInt(params.ay, 10) : NaN;
+  const ay = Number.isFinite(parsedAy) && parsedAy > 2000 ? parsedAy : defaultAY;
+  const parsedGrade = params.grade ? parseInt(params.grade, 10) : NaN;
+  const grade = Number.isFinite(parsedGrade) && parsedGrade >= 1 && parsedGrade <= 3 ? parsedGrade : defaultGrade;
   const calculatedGradYear = (ay + (4 - grade)).toString();
   const defaultGradYear = (settings.baseYear + 1).toString();
-  const selectedYear = params.year || calculatedGradYear || defaultGradYear;
-  const targetGradYearInt = parseInt(selectedYear);
+  const parsedYearParam = params.year ? parseInt(params.year, 10) : NaN;
+  const selectedYear = Number.isFinite(parsedYearParam) && parsedYearParam > 2000
+    ? parsedYearParam.toString()
+    : (calculatedGradYear || defaultGradYear);
+  const targetGradYearInt = parseInt(selectedYear, 10);
   let allData = await getCachedLaborEducationData(targetGradYearInt);
   const displayAY = ay;
 

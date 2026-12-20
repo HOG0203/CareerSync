@@ -45,6 +45,18 @@ export async function updateFieldTrainingStatusAction(
     return { success: false, error: error.message }
   }
 
+  try {
+    const { logAuditAction } = await import('@/lib/audit-logger')
+    await logAuditAction({
+      actor_name: profile.full_name || profile.username || '관리자',
+      action_type: 'STUDENT_UPDATE',
+      target_name: `[현장실습현황] ${field} 수정`,
+      details: { recordId, field, new_value: value },
+    })
+  } catch (e) {
+    console.error('Audit log error (updateFieldTrainingStatusAction):', e)
+  }
+
   revalidateTag('students')
   revalidatePath('/field-training')
   revalidatePath('/students')

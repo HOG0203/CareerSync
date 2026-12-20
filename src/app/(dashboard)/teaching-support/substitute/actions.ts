@@ -9,6 +9,24 @@ import { checkTeachingSupportPermission } from '@/lib/permissions';
 
 import { createClient, createAdminClient } from '@/lib/supabase/server';
 import { getCurrentUserProfile } from '@/lib/data';
+import { logAuditAction } from '@/lib/audit-logger';
+
+async function logSubstituteAudit(
+  actorName: string,
+  targetName: string,
+  details?: Record<string, any>
+) {
+  try {
+    await logAuditAction({
+      actor_name: actorName || '교직원',
+      action_type: 'SYSTEM_SETTING_UPDATE',
+      target_name: targetName,
+      details,
+    });
+  } catch (err) {
+    console.error('Failed to log substitute audit:', err);
+  }
+}
 import { revalidatePath, unstable_cache, revalidateTag } from 'next/cache';
 import { SubstituteApplication, ApplicationStatus } from '@/lib/substitute/types';
 import { ParsedTimetableResult } from '@/lib/timetable/parser';
@@ -180,6 +198,11 @@ export async function saveSubstituteApplication(
       .upsert(dbRow, { onConflict: 'id' });
 
     if (!upsertTableError) {
+      await logSubstituteAudit(
+        profile.full_name || profile.username || application.applicantTeacher,
+        `[결보강 처리] 신청서 저장 (${application.applicationNumber || application.id})`,
+        { applicant: application.applicantTeacher, status: application.status, itemCount: application.items?.length || 0 }
+      );
       revalidatePath('/teaching-support/substitute');
       revalidatePath('/teaching-support/timetable');
       return { success: true, data: application };
@@ -213,6 +236,11 @@ export async function saveSubstituteApplication(
       return { success: false, error: upsertError.message };
     }
 
+    await logSubstituteAudit(
+      profile.full_name || profile.username || application.applicantTeacher,
+      `[결보강 처리] 신청서 저장 (${application.applicationNumber || application.id})`,
+      { applicant: application.applicantTeacher, status: application.status, itemCount: application.items?.length || 0 }
+    );
     revalidatePath('/teaching-support/substitute');
     revalidatePath('/teaching-support/timetable');
     return { success: true, data: application };
@@ -274,6 +302,11 @@ export async function updateApplicationStatus(
       .eq('id', id);
 
     if (!tableUpdateError && count !== 0) {
+      await logSubstituteAudit(
+        profile.full_name || profile.username || approvedBy || '교직원',
+        `[결보강 처리] 신청서 상태 변경 (${status})`,
+        { applicationId: id, status }
+      );
       revalidatePath('/teaching-support/substitute');
       revalidatePath('/teaching-support/timetable');
       return { success: true };
@@ -315,6 +348,11 @@ export async function updateApplicationStatus(
       return { success: false, error: updateError.message };
     }
 
+    await logSubstituteAudit(
+      profile.full_name || profile.username || approvedBy || '교직원',
+      `[결보강 처리] 신청서 상태 변경 (${status})`,
+      { applicationId: id, status }
+    );
     revalidatePath('/teaching-support/substitute');
     revalidatePath('/teaching-support/timetable');
     return { success: true };
@@ -365,6 +403,11 @@ export async function deleteSubstituteApplication(
         .eq('id', id);
 
       if (!delError) {
+        await logSubstituteAudit(
+          profile.full_name || profile.username || '교직원',
+          `[결보강 처리] 신청서 삭제 (${id})`,
+          { applicationId: id }
+        );
         revalidatePath('/teaching-support/substitute');
         revalidatePath('/teaching-support/timetable');
         return { success: true };
@@ -401,6 +444,11 @@ export async function deleteSubstituteApplication(
       return { success: false, error: updateError.message };
     }
 
+    await logSubstituteAudit(
+      profile.full_name || profile.username || '교직원',
+      `[결보강 처리] 신청서 삭제 (${id})`,
+      { applicationId: id }
+    );
     revalidatePath('/teaching-support/substitute');
     revalidatePath('/teaching-support/timetable');
     return { success: true };

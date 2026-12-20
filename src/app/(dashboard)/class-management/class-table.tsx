@@ -20,6 +20,7 @@ interface ClassTableProps {
   targetMajor?: string;
   displayClass?: string;
   selectedGrade?: number;
+  showUniversityStatus?: boolean;
   adminClassSelector?: React.ReactNode;
 }
 
@@ -136,6 +137,7 @@ export function ClassTable({
   targetMajor = '',
   displayClass = '',
   selectedGrade = 3,
+  showUniversityStatus = true,
   adminClassSelector,
 }: ClassTableProps) {
   const [selectedStudent, setSelectedStudent] = React.useState<any | null>(null)
@@ -191,9 +193,11 @@ export function ClassTable({
     if (student.grade) return Number(student.grade);
     const gradYear = student.graduation_year || student.GraduationYear;
     if (!gradYear) return 3;
-    const calculatedGrade = 4 - (gradYear - 2026); 
+    const calculatedGrade = 4 - (gradYear - (baseYear || 2026));
     return Math.max(1, Math.min(3, calculatedGrade)) || 3;
-  }, [initialData]);
+  }, [initialData, baseYear]);
+
+  const showUniversityColumns = currentGrade === 3 && showUniversityStatus;
 
   // 학과/반 컬럼 동적 노출 여부 판별 (전체 학과/학반 조회 시 노출)
   const isMultiClassView = !targetMajor || targetMajor === 'all' || !displayClass || displayClass === 'all' || displayClass === '전체';
@@ -279,7 +283,7 @@ export function ClassTable({
           return 'bg-slate-50 text-slate-600 border-slate-100';
         }
       },
-      ...(currentGrade === 3 ? [
+      ...(showUniversityColumns ? [
         {
           key: 'university_name',
           label: '대학교',
@@ -365,12 +369,12 @@ export function ClassTable({
     baseCols.push({ key: 'counseling_log_action', label: '상담일지', width: 70, type: 'action' });
 
     return baseCols;
-  }, [currentGrade]);
+  }, [currentGrade, showUniversityColumns]);
 
   const groupHeaders = React.useMemo(() => [
     { label: '학생 기본 정보', colSpan: isMultiClassView ? 5 : 3, className: 'bg-slate-100 text-slate-900 text-[11px]' },
     { label: '희망 기업유형 및 진로코스', colSpan: 3, className: 'bg-blue-50 text-blue-900 text-[11px]' },
-    ...(currentGrade === 3 ? [{ label: '진학현황', colSpan: 3, className: 'bg-violet-50 text-violet-900 text-[11px]' }] : []),
+    ...(showUniversityColumns ? [{ label: '진학현황', colSpan: 3, className: 'bg-violet-50 text-violet-900 text-[11px]' }] : []),
     { label: '취득 자격', colSpan: 1, className: 'bg-amber-50 text-amber-900 text-[11px]' },
     { label: '취업 상세 및 의견', colSpan: 3, className: 'bg-emerald-50 text-emerald-900 text-[11px]' },
     { 
@@ -379,7 +383,7 @@ export function ClassTable({
       className: 'bg-slate-50 text-slate-700 text-[11px]' 
     },
     { label: '기록', colSpan: 1, className: 'bg-indigo-50 text-indigo-900 text-[11px]' },
-  ], [currentGrade, isMultiClassView]);
+  ], [currentGrade, isMultiClassView, showUniversityColumns]);
 
   const handleSave = React.useCallback(async (id: string, field: string, value: any) => {
     return await updatePersonalDetail(id, field, value)

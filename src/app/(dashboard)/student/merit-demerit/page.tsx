@@ -27,20 +27,26 @@ export default async function StudentMeritPage({
   const baseYear = settings.baseYear;
 
   const supabase = createAdminClient();
-  let targetStudentId = queryStudentId;
+  let targetStudentId = profile.role === 'student' ? undefined : queryStudentId;
 
   // 학생 본인이 접속한 경우
   if (profile.role === 'student' || !targetStudentId) {
-    if (profile.username.startsWith('std_')) {
-      const rawStdId = profile.username.replace('std_', '');
-      const { data: stdMatch } = await supabase
+    const clientSupabase = await (await import('@/lib/supabase/server')).createClient();
+    const { data: { user: authUser } } = await clientSupabase.auth.getUser();
+    if (authUser?.user_metadata?.student_id) {
+      targetStudentId = authUser.user_metadata.student_id;
+    }
+
+    if (!targetStudentId && profile.username.startsWith('std_')) {
+      const rawStdId = profile.username.replace('std_', '').toLowerCase();
+      const { data: candidates } = await supabase
         .from('students')
         .select('id')
-        .ilike('id', `${rawStdId}%`)
-        .maybeSingle();
+        .eq('student_name', profile.full_name);
 
-      if (stdMatch) {
-        targetStudentId = stdMatch.id;
+      const found = candidates?.find(s => s.id.replace(/-/g, '').toLowerCase().startsWith(rawStdId));
+      if (found) {
+        targetStudentId = found.id;
       }
     }
 

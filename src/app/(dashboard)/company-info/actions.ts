@@ -2,6 +2,7 @@
 
 import { unstable_cache, revalidateTag, revalidatePath } from 'next/cache';
 import { createAdminClient } from '@/lib/supabase/server';
+import { getCurrentUserProfile } from '@/lib/data';
 
 export type CompanyData = {
   id?: string;
@@ -209,6 +210,11 @@ export async function getCompanyDetails(companyName: string) {
  * - 기존 등록된 기업과 이름 충돌 시 자동 병합/업데이트
  */
 export async function upsertCompany(companyData: CompanyData, originalName?: string) {
+  const profile = await getCurrentUserProfile();
+  if (!profile || (profile.role !== 'admin' && profile.role !== 'teacher')) {
+    return { data: null, error: '교직원 및 관리자만 업체 정보를 수정할 수 있습니다.' };
+  }
+
   const supabase = createAdminClient();
   const trimmedNewName = (companyData.name || '').trim();
   const cleanOriginalName = (originalName || '').trim();
@@ -298,6 +304,11 @@ export async function upsertCompany(companyData: CompanyData, originalName?: str
  * 기업 정보 삭제 (Admin Only)
  */
 export async function deleteCompany(id: string) {
+  const profile = await getCurrentUserProfile();
+  if (!profile || profile.role !== 'admin') {
+    return { error: '관리자만 업체 정보를 삭제할 수 있습니다.' };
+  }
+
   const supabase = createAdminClient();
 
   const { data: targetCompany } = await supabase.from('companies').select('name').eq('id', id).maybeSingle();
@@ -325,6 +336,11 @@ export async function deleteCompany(id: string) {
  * 기업 정보 일괄 등록 및 수정 (Admin Only)
  */
 export async function bulkUpsertCompanies(companiesData: CompanyData[]) {
+  const profile = await getCurrentUserProfile();
+  if (!profile || profile.role !== 'admin') {
+    return { error: '관리자만 업체 정보를 일괄 등록할 수 있습니다.' };
+  }
+
   const supabase = createAdminClient();
   
   if (!companiesData || companiesData.length === 0) {

@@ -29,7 +29,7 @@ export default async function StudentCertificationPage({
 
   const supabase = createAdminClient();
 
-  let targetStudentId = queryStudentId;
+  let targetStudentId = profile.role === 'student' ? undefined : queryStudentId;
 
   // 학생 본인이 접속한 경우
   if (profile.role === 'student' || !targetStudentId) {

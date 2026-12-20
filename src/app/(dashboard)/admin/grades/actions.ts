@@ -2,6 +2,7 @@
 
 import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
+import { getCurrentUserProfile } from '@/lib/data'
 import { matchStudent5Steps } from '@/lib/student-matcher'
 
 export type ParsedGradeData = {
@@ -118,6 +119,11 @@ export async function uploadStudentScores(
   skippedStudents?: string[];
   results?: { total: number; success: number; failed: number; notMatched: string[] };
 }> {
+  const profile = await getCurrentUserProfile()
+  if (!profile || (profile.role !== 'admin' && profile.role !== 'teacher')) {
+    return { success: false, error: '성적 업로드 권한이 없습니다.' }
+  }
+
   const supabase = await createClient()
 
   const results = { total: data.length, success: 0, failed: 0, notMatched: [] as string[] };
@@ -274,6 +280,11 @@ export async function getAchievementScores(): Promise<Record<string, number>> {
 }
 
 export async function updateAchievementScores(scores: Record<string, number>) {
+  const profile = await getCurrentUserProfile()
+  if (!profile || profile.role !== 'admin') {
+    return { error: '관리자만 성취도 배점을 변경할 수 있습니다.' }
+  }
+
   const supabase = await createClient()
   try {
     const { error } = await supabase.from('system_settings').upsert({ 
@@ -294,6 +305,11 @@ export async function updateAchievementScores(scores: Record<string, number>) {
 }
 
 export async function deleteAllStudentScores() {
+  const profile = await getCurrentUserProfile()
+  if (!profile || profile.role !== 'admin') {
+    return { error: '관리자만 성적을 일괄 초기화할 수 있습니다.' }
+  }
+
   const supabase = await createClient()
   try {
     const { error } = await supabase.from('student_scores').delete().neq('id', '00000000-0000-0000-0000-000000000000');

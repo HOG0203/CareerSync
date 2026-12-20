@@ -2,7 +2,77 @@
 
 import { revalidatePath, revalidateTag } from 'next/cache'
 import { createClient, createAdminClient } from '@/lib/supabase/server'
+import { getCurrentUserProfile } from '@/lib/data'
 import { getSystemSettings } from '@/app/(dashboard)/admin/settings/actions'
+
+const UNIVERSITY_STATUS_SETTING_KEY = 'class_management_university_status_enabled'
+
+/**
+ * 학반 관리 3학년 진학현황(대학교, 학과, 전공일치) 노출 여부 조회 (기본값: true)
+ */
+export async function getClassManagementUniversityStatusEnabled(): Promise<boolean> {
+  try {
+    const supabase = createAdminClient()
+    const { data } = await supabase
+      .from('system_settings')
+      .select('value')
+      .eq('key', UNIVERSITY_STATUS_SETTING_KEY)
+      .maybeSingle()
+
+    if (typeof data?.value === 'boolean') {
+      return data.value
+    }
+    return true
+  } catch {
+    return true
+  }
+}
+
+/**
+ * 학반 관리 3학년 진학현황 노출 ON/OFF 설정 (관리자 전용)
+ */
+export async function setClassManagementUniversityStatusEnabled(
+  enabled: boolean
+): Promise<{ success: boolean; enabled?: boolean; error?: string }> {
+  try {
+    const profile = await getCurrentUserProfile()
+    if (!profile || profile.role !== 'admin') {
+      return { success: false, error: '관리자만 설정을 변경할 수 있습니다.' }
+    }
+
+    const supabase = createAdminClient()
+    const now = new Date().toISOString()
+    const { error } = await supabase.from('system_settings').upsert(
+      {
+        key: UNIVERSITY_STATUS_SETTING_KEY,
+        value: enabled,
+        updated_at: now,
+      },
+      { onConflict: 'key' }
+    )
+
+    if (error) {
+      return { success: false, error: error.message }
+    }
+
+    try {
+      const { logAuditAction } = await import('@/lib/audit-logger')
+      await logAuditAction({
+        actor_name: profile.full_name || profile.username || '관리자',
+        action_type: 'SYSTEM_SETTING_UPDATE',
+        target_name: `[학반 관리] 3학년 진학현황 ${enabled ? 'ON' : 'OFF'}`,
+        details: { key: UNIVERSITY_STATUS_SETTING_KEY, enabled },
+      })
+    } catch (e) {
+      console.error('Audit log error (university status toggle):', e)
+    }
+
+    revalidatePath('/class-management')
+    return { success: true, enabled }
+  } catch (err: any) {
+    return { success: false, error: err?.message || '설정 저장 중 오류가 발생했습니다.' }
+  }
+}
 
 /**
  * 학적 이력 동기화 (내부 함수 - 학사학년도 공식 적용)
@@ -75,6 +145,11 @@ const ALLOWED_PERSONAL_FIELDS = [
  * 학생 인적사항 개별 수정 (students 테이블 대상)
  */
 export async function updatePersonalDetail(id: string, field: string, value: any) {
+  const profile = await getCurrentUserProfile()
+  if (!profile || (profile.role !== 'admin' && profile.role !== 'teacher')) {
+    return { success: false, error: '수정 권한이 없습니다.' }
+  }
+
   if (!ALLOWED_PERSONAL_FIELDS.includes(field as any)) {
     return { success: false, error: '허용되지 않은 수정 항목입니다.' }
   }

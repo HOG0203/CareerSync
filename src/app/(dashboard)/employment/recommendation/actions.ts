@@ -9,6 +9,7 @@
 
 import { revalidatePath, revalidateTag, unstable_cache } from 'next/cache';
 import { createAdminClient } from '@/lib/supabase/server';
+import { getCurrentUserProfile } from '@/lib/data';
 import { getSystemSettings } from '@/app/(dashboard)/admin/settings/actions';
 import { getCachedCertificationSummaryList } from '@/app/(dashboard)/admin/certification/actions';
 import * as XLSX from 'xlsx';
@@ -306,6 +307,14 @@ export const getRecommendationSessions = unstable_cache(
   }
 );
 
+async function ensureRecommendationStaffAccess(): Promise<{ ok: boolean; error?: string }> {
+  const profile = await getCurrentUserProfile();
+  if (!profile || (profile.role !== 'admin' && profile.role !== 'teacher')) {
+    return { ok: false, error: '교직원 및 관리자 권한이 필요합니다.' };
+  }
+  return { ok: true };
+}
+
 /**
  * 추천 선발 세션 생성 또는 수정 (성적 규칙 변경 시 후보자 성적 자동 재계산)
  */
@@ -313,6 +322,9 @@ export async function saveRecommendationSession(
   sessionData: Partial<RecommendationSession> & { id?: string; title: string }
 ): Promise<{ success: boolean; session?: RecommendationSession; error?: string }> {
   try {
+    const auth = await ensureRecommendationStaffAccess();
+    if (!auth.ok) return { success: false, error: auth.error };
+
     const supabase = createAdminClient();
     const sessions = await getRecommendationSessions();
     const now = new Date().toISOString();
@@ -404,6 +416,9 @@ export async function deleteRecommendationSession(
   sessionId: string
 ): Promise<{ success: boolean; error?: string }> {
   try {
+    const auth = await ensureRecommendationStaffAccess();
+    if (!auth.ok) return { success: false, error: auth.error };
+
     const supabase = createAdminClient();
     const sessions = await getRecommendationSessions();
     const filtered = sessions.filter(s => s.id !== sessionId);
@@ -516,6 +531,9 @@ export async function addCandidatesToSession(
   initialScores?: Record<string, { ncsScore?: number | null; interviewScore?: number | null; bonusScore?: number | null; remarks?: string }>
 ): Promise<{ success: boolean; session?: RecommendationSession; error?: string }> {
   try {
+    const auth = await ensureRecommendationStaffAccess();
+    if (!auth.ok) return { success: false, error: auth.error };
+
     const supabase = createAdminClient();
     const sessions = await getRecommendationSessions();
     const idx = sessions.findIndex(s => s.id === sessionId);
@@ -608,6 +626,9 @@ export async function removeCandidateFromSession(
   studentId: string
 ): Promise<{ success: boolean; session?: RecommendationSession; error?: string }> {
   try {
+    const auth = await ensureRecommendationStaffAccess();
+    if (!auth.ok) return { success: false, error: auth.error };
+
     const supabase = createAdminClient();
     const sessions = await getRecommendationSessions();
     const idx = sessions.findIndex(s => s.id === sessionId);
@@ -647,6 +668,9 @@ export async function bulkSaveCandidateScores(
   updates: { studentId: string; ncsScore?: number | null; interviewScore?: number | null; bonusScore?: number | null; remarks?: string }[]
 ): Promise<{ success: boolean; session?: RecommendationSession; error?: string }> {
   try {
+    const auth = await ensureRecommendationStaffAccess();
+    if (!auth.ok) return { success: false, error: auth.error };
+
     const supabase = createAdminClient();
     const sessions = await getRecommendationSessions();
     const idx = sessions.findIndex(s => s.id === sessionId);
@@ -723,6 +747,9 @@ export async function recalculateSessionScoresAction(
   sessionId: string
 ): Promise<{ success: boolean; session?: RecommendationSession; error?: string }> {
   try {
+    const auth = await ensureRecommendationStaffAccess();
+    if (!auth.ok) return { success: false, error: auth.error };
+
     const supabase = createAdminClient();
     const sessions = await getRecommendationSessions();
     const idx = sessions.findIndex(s => s.id === sessionId);

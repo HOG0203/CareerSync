@@ -261,6 +261,9 @@ export interface GrantMeritDemeritPayload {
 export async function grantMeritDemeritAction(payload: GrantMeritDemeritPayload) {
   const profile = await getCurrentUserProfile();
   if (!profile) return { error: '로그인이 필요합니다.' };
+  if (profile.role !== 'admin' && profile.role !== 'teacher') {
+    return { error: '교직원 및 관리자만 상벌점을 부여할 수 있습니다.' };
+  }
 
   const supabase = createAdminClient();
   const nowIso = new Date().toISOString();
@@ -302,6 +305,25 @@ export async function grantMeritDemeritAction(payload: GrantMeritDemeritPayload)
     return { error: error.message || '상벌점 부여 중 오류가 발생했습니다.' };
   }
 
+  try {
+    const { logAuditAction } = await import('@/lib/audit-logger');
+    const typeLabel = payload.type === 'merit' ? '상점' : '벌점';
+    await logAuditAction({
+      actor_name: grantedByName,
+      action_type: 'STUDENT_BULK_UPDATE',
+      target_name: `[상벌점 부여] ${typeLabel} ${payload.points}점 (${payload.ruleName}, ${records.length}명)`,
+      details: {
+        type: payload.type,
+        points: payload.points,
+        ruleName: payload.ruleName,
+        count: records.length,
+        date: payload.date,
+      },
+    });
+  } catch (e) {
+    console.error('Audit log error (grantMeritDemeritAction):', e);
+  }
+
   revalidateTag('merit-demerit');
   revalidatePath('/merit-demerit');
 
@@ -320,6 +342,9 @@ export async function grantMeritDemeritAction(payload: GrantMeritDemeritPayload)
 export async function deleteMeritDemeritRecordAction(recordId: string, studentId: string, academicYear?: number) {
   const profile = await getCurrentUserProfile();
   if (!profile) return { error: '로그인이 필요합니다.' };
+  if (profile.role !== 'admin' && profile.role !== 'teacher') {
+    return { error: '교직원 및 관리자만 상벌점 기록을 삭제할 수 있습니다.' };
+  }
 
   const supabase = createAdminClient();
 
@@ -334,6 +359,19 @@ export async function deleteMeritDemeritRecordAction(recordId: string, studentId
     return { error: error.message || '기록 삭제 중 오류가 발생했습니다.' };
   }
   if (count === 0) return { error: '삭제할 기록이 존재하지 않습니다.' };
+
+  try {
+    const { logAuditAction } = await import('@/lib/audit-logger');
+    const actorName = (profile as any).full_name || (profile as any).username || '교직원';
+    await logAuditAction({
+      actor_name: actorName,
+      action_type: 'STUDENT_UPDATE',
+      target_name: `[상벌점 삭제] 기록 ID ${recordId}`,
+      details: { recordId, studentId, academicYear },
+    });
+  } catch (e) {
+    console.error('Audit log error (deleteMeritDemeritRecordAction):', e);
+  }
 
   revalidateTag('merit-demerit');
   revalidatePath('/merit-demerit');

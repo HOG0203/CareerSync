@@ -3,6 +3,7 @@ import {
   getCachedClassStructureCombinations,
   MAJOR_SORT_ORDER,
 } from '@/lib/data';
+import { getCachedCustomPermissionsMap } from '@/lib/permissions';
 import { getSystemSettings, getCachedMeritDemeritRules } from '@/app/(dashboard)/admin/settings/actions';
 import { getAllGradesMeritDemeritSummary } from './actions';
 import { MeritDemeritClient } from './merit-demerit-client';
@@ -16,19 +17,32 @@ export const revalidate = 0;
  * 학생 상벌점 관리 메인 페이지 (서버 컴포넌트 - 1회 동시 병렬 패칭)
  */
 export default async function MeritDemeritPage() {
-  const settings = await getSystemSettings();
-
-  // 1-Shot 동시 병렬 패칭 (유저 프로필, 학급 구조, 상벌점 기준, 1/2/3학년 전교생 데이터)
-  const [userProfile, allCombinations, meritRules, allGradesData] = await Promise.all([
+  const [userProfile, permMap] = await Promise.all([
     getCurrentUserProfile(),
-    getCachedClassStructureCombinations(),
-    getCachedMeritDemeritRules(),
-    getAllGradesMeritDemeritSummary(settings.baseYear),
+    getCachedCustomPermissionsMap(),
   ]);
 
   if (!userProfile) {
     redirect('/login');
   }
+
+  if (userProfile.role !== 'admin' && userProfile.role !== 'teacher') {
+    redirect('/dashboard');
+  }
+
+  const userPerms = permMap[userProfile.id];
+  if (Array.isArray(userPerms) && !userPerms.includes('/merit-demerit')) {
+    redirect('/dashboard');
+  }
+
+  const settings = await getSystemSettings();
+
+  // 1-Shot 동시 병렬 패칭 (학급 구조, 상벌점 기준, 1/2/3학년 전교생 데이터)
+  const [allCombinations, meritRules, allGradesData] = await Promise.all([
+    getCachedClassStructureCombinations(),
+    getCachedMeritDemeritRules(),
+    getAllGradesMeritDemeritSummary(settings.baseYear),
+  ]);
 
   // 학년별 학급 구조 조립
   const classStructure: Record<number, Record<string, string[]>> = {};

@@ -300,13 +300,14 @@ export function FieldTrainingClient({
 
   // 검색 및 상태 필터까지 적용된 최종 학생 목록 (오늘 날짜 기준 스마트 상태 매칭)
   const filteredStudents = React.useMemo(() => {
+    const q = searchTerm.trim().toLowerCase();
     return dateFilteredStudents.filter(s => {
-      const matchSearch = !searchTerm || 
-        s.student_name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        s.student_number?.includes(searchTerm) ||
-        s.major?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        (s.class_info && `${s.class_info}반`.includes(searchTerm)) ||
-        s.training_records?.some((r: any) => r.company?.toLowerCase().includes(searchTerm.toLowerCase()));
+      const matchSearch = !q ||
+        s.student_name?.toLowerCase().includes(q) ||
+        s.student_number?.toLowerCase().includes(q) ||
+        s.major?.toLowerCase().includes(q) ||
+        (s.class_info && `${s.class_info}반`.toLowerCase().includes(q)) ||
+        s.training_records?.some((r: any) => r.company?.toLowerCase().includes(q));
 
       if (!matchSearch) return false;
 

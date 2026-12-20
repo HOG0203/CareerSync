@@ -8,6 +8,7 @@
 
 import { revalidatePath, revalidateTag, unstable_cache } from 'next/cache';
 import { createAdminClient } from '@/lib/supabase/server';
+import { getCurrentUserProfile } from '@/lib/data';
 import * as XLSX from 'xlsx';
 import JSZip from 'jszip';
 import { calculateKaiGrades } from '@/lib/employment/kai-calculator';
@@ -181,6 +182,11 @@ export async function saveGpaPreset(
   presetData: Partial<GpaCalculationPreset> & { name: string; criteria: GpaCriteria }
 ): Promise<{ success: boolean; preset?: GpaCalculationPreset; error?: string }> {
   try {
+    const profile = await getCurrentUserProfile();
+    if (!profile || (profile.role !== 'admin' && profile.role !== 'teacher')) {
+      return { success: false, error: '교직원 및 관리자만 프리셋을 저장할 수 있습니다.' };
+    }
+
     const supabase = createAdminClient();
     const existingPresets = await getGpaPresets();
     const now = new Date().toISOString();
@@ -252,6 +258,11 @@ export async function deleteGpaPreset(
   presetId: string
 ): Promise<{ success: boolean; error?: string }> {
   try {
+    const profile = await getCurrentUserProfile();
+    if (!profile || (profile.role !== 'admin' && profile.role !== 'teacher')) {
+      return { success: false, error: '교직원 및 관리자만 프리셋을 삭제할 수 있습니다.' };
+    }
+
     if (SYSTEM_DEFAULT_PRESETS.some(p => p.id === presetId)) {
       return { success: false, error: '시스템 기본 프리셋은 삭제할 수 없습니다.' };
     }

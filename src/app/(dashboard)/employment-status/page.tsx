@@ -1,5 +1,7 @@
 import { Metadata } from 'next';
+import { redirect } from 'next/navigation';
 import { getCachedFilteredStudentData, getCachedGraduationYears, getCachedTeacherProfiles, getCurrentUserProfile } from '@/lib/data';
+import { getCachedCustomPermissionsMap } from '@/lib/permissions';
 import { getSystemSettings } from '@/app/(dashboard)/admin/settings/actions';
 import { Grid3X3 } from 'lucide-react';
 import { EmploymentStatusHubClient } from './employment-status-hub-client';
@@ -43,15 +45,30 @@ async function EmploymentStatusPageContent({
 }) {
   const params = searchParams;
 
-  // 1. 기반 설정, 졸업연도, 프로필, 교사 정보를 1차 병렬 로드
-  const [graduationYears, settings, userProfile, teacherProfiles] = await Promise.all([
+  // 1. 기반 설정, 졸업연도, 프로필, 교사 정보, 개별 메뉴 권한을 1차 병렬 로드
+  const [graduationYears, settings, userProfile, teacherProfiles, permMap] = await Promise.all([
     getCachedGraduationYears(),
     getSystemSettings(),
     getCurrentUserProfile(),
     getCachedTeacherProfiles(),
+    getCachedCustomPermissionsMap(),
   ]);
 
-  const ay = params.ay ? parseInt(params.ay) : (settings.baseYear || 2026);
+  if (!userProfile) {
+    redirect('/login');
+  }
+
+  if (userProfile.role !== 'admin' && userProfile.role !== 'teacher') {
+    redirect('/dashboard');
+  }
+
+  const userPerms = permMap[userProfile.id];
+  if (Array.isArray(userPerms) && !userPerms.includes('/employment-status')) {
+    redirect('/dashboard');
+  }
+
+  const parsedAy = params.ay ? parseInt(params.ay, 10) : NaN;
+  const ay = Number.isFinite(parsedAy) && parsedAy > 2000 ? parsedAy : (settings.baseYear || 2026);
 
   // 2. 담당교사 프로필의 담당학년(assigned_grade)을 기본값으로 동적 판별
   let defaultGrade = 3;
@@ -65,7 +82,8 @@ async function EmploymentStatusPageContent({
   }
 
   // URL 쿼리에 지정된 학년이 있으면 우선 적용, 없으면 교사의 담당학년 기본 적용
-  const grade = params.grade ? parseInt(params.grade) : defaultGrade;
+  const parsedGrade = params.grade ? parseInt(params.grade, 10) : NaN;
+  const grade = Number.isFinite(parsedGrade) && parsedGrade >= 1 && parsedGrade <= 3 ? parsedGrade : defaultGrade;
   const defaultGradYear = (ay + (4 - grade)).toString();
   const selectedYear = params.grade 
     ? (ay + (4 - grade)).toString() 

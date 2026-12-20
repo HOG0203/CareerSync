@@ -7,6 +7,7 @@
 
 import { revalidatePath, revalidateTag, unstable_cache } from 'next/cache';
 import { createAdminClient } from '@/lib/supabase/server';
+import { getCurrentUserProfile } from '@/lib/data';
 import { 
   parseTimetableExcel, 
   ParsedTimetableResult 
@@ -57,6 +58,11 @@ export async function getWeightSettings(): Promise<ActivityWeightConfig> {
  */
 export async function saveWeightSettings(weights: ActivityWeightConfig) {
   try {
+    const profile = await getCurrentUserProfile();
+    if (!profile || profile.role !== 'admin') {
+      return { success: false, error: '관리자만 시간표 가중치 설정을 변경할 수 있습니다.' };
+    }
+
     const supabase = createAdminClient();
     const { error } = await supabase
       .from('system_settings')
@@ -205,6 +211,11 @@ export async function getTimetableData(
  */
 export async function uploadTimetableExcel(formData: FormData) {
   try {
+    const profile = await getCurrentUserProfile();
+    if (!profile || profile.role !== 'admin') {
+      return { success: false, error: '관리자만 시간표 엑셀을 업로드할 수 있습니다.' };
+    }
+
     const file = formData.get('file') as File;
     if (!file) {
       return { success: false, error: '업로드할 엑셀 파일을 선택해주세요.' };
@@ -283,6 +294,11 @@ export async function uploadTimetableExcel(formData: FormData) {
  */
 export async function deleteTimetable(academicYear: number, semester: number) {
   try {
+    const profile = await getCurrentUserProfile();
+    if (!profile || profile.role !== 'admin') {
+      return { success: false, error: '관리자만 시간표를 삭제할 수 있습니다.' };
+    }
+
     const supabase = createAdminClient();
     const storeKey = `timetable_store_${academicYear}_${semester}`;
 

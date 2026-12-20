@@ -5,6 +5,7 @@
 
 import { Suspense } from 'react';
 import { getCurrentUserProfile } from '@/lib/data';
+import { checkTeachingSupportPermission } from '@/lib/permissions';
 import { getSubstitutePageData } from './actions';
 import { SubstituteClient } from './substitute-client';
 import { ParsedTimetableResult } from '@/lib/timetable/parser';
@@ -30,8 +31,11 @@ const fallbackTimetableData: ParsedTimetableResult = {
 };
 
 export default async function SubstitutePage() {
-  const userProfile = await getCurrentUserProfile();
-  if (!userProfile || userProfile.role === 'student') {
+  const [userProfile, hasPermission] = await Promise.all([
+    getCurrentUserProfile(),
+    checkTeachingSupportPermission('/teaching-support/substitute'),
+  ]);
+  if (!userProfile || userProfile.role === 'student' || !hasPermission) {
     redirect('/dashboard');
   }
 

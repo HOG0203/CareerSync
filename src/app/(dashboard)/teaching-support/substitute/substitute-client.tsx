@@ -19,6 +19,7 @@ import { getEventsForSlot } from '@/lib/substitute/event-helper';
 import { InteractiveTeacherTimetable, SelectedSlotItem } from './interactive-teacher-timetable';
 import { BatchExchangeDrawer } from './batch-exchange-drawer';
 import { useSearchParams } from 'next/navigation';
+import { useToast } from '@/hooks/use-toast';
 import { SubstituteOfficialForm } from './substitute-official-form';
 import { Button } from '@/components/ui/button';
 import Link from 'next/link';
@@ -70,6 +71,7 @@ export function SubstituteClient({
   currentUserFullName,
   currentUsername,
 }: SubstituteClientProps) {
+  const { toast } = useToast();
   const [applications, setApplications] = React.useState<SubstituteApplication[]>(initialApplications);
   const [calendarConfig, setCalendarConfig] = React.useState<AcademicCalendarConfig>(initialCalendarConfig);
   
@@ -189,7 +191,11 @@ export function SubstituteClient({
   const handleUpdateStatus = async (id: string, status: ApplicationStatus) => {
     const res = await updateApplicationStatus(id, status, currentUserFullName || '수업계');
     if (!res.success) {
-      alert(res.error || '상태 변경에 실패했습니다.');
+      toast({
+        variant: 'destructive',
+        title: '상태 변경 실패',
+        description: res.error || '상태 변경에 실패했습니다.',
+      });
       return;
     }
 
@@ -224,7 +230,11 @@ export function SubstituteClient({
     if (!confirm('정말로 이 신청서를 삭제하시겠습니까?')) return;
     const res = await deleteSubstituteApplication(id);
     if (!res.success) {
-      alert(res.error || '삭제에 실패했습니다.');
+      toast({
+        variant: 'destructive',
+        title: '삭제 실패',
+        description: res.error || '삭제에 실패했습니다.',
+      });
       return;
     }
     setApplications(prev => prev.filter(a => a.id !== id));
@@ -745,7 +755,11 @@ export function SubstituteClient({
                         size="sm"
                         onClick={() => {
                           if (selectedAppIds.length === 0) {
-                            alert('선택된 신청서가 없습니다. 출력할 신청서를 먼저 체크하여 선택해 주세요.');
+                            toast({
+                              variant: 'destructive',
+                              title: '선택된 신청서 없음',
+                              description: '출력할 신청서를 먼저 체크하여 선택해 주세요.',
+                            });
                             return;
                           }
                           const selected = myApplications.filter(a => selectedAppIds.includes(a.id));

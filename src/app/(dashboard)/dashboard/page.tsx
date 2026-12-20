@@ -29,17 +29,23 @@ export default async function DashboardPage({
     getDashboardChartLayout()
   ]);
 
-  const isAdmin = profile?.role === 'admin';
+  if (!profile) {
+    redirect('/login');
+  }
 
-  if (profile?.role === 'student') {
+  const isAdmin = profile.role === 'admin';
+
+  if (profile.role === 'student') {
     redirect('/student/certification');
   }
 
 
   // 지능형 초기 학년 및 학사학년도 설정 (In-Memory Default Fallback - 2중 HTTP 딜레이 제거)
-  const defaultGrade = profile?.assigned_grade || 3;
-  const grade = params.grade ? parseInt(params.grade) : defaultGrade;
-  const ay = params.ay ? parseInt(params.ay) : settings.baseYear;
+  const defaultGrade = profile.assigned_grade || 3;
+  const parsedGrade = params.grade ? parseInt(params.grade, 10) : NaN;
+  const grade = Number.isFinite(parsedGrade) && parsedGrade >= 1 && parsedGrade <= 3 ? parsedGrade : defaultGrade;
+  const parsedAy = params.ay ? parseInt(params.ay, 10) : NaN;
+  const ay = Number.isFinite(parsedAy) && parsedAy > 2000 ? parsedAy : settings.baseYear;
 
   const calculatedGradYear = (ay + (4 - grade)).toString();
 
@@ -90,7 +96,9 @@ export default async function DashboardPage({
     })
     .map(([m, count]) => ({ label: m, value: m, count }));
 
-  const classes = Object.entries(classCounts).sort(([a], [b]) => a.localeCompare(b)).map(([c, count]) => ({ label: c, value: c, count }));
+  const classes = Object.entries(classCounts)
+    .sort(([a], [b]) => a.localeCompare(b, 'ko', { numeric: true }))
+    .map(([c, count]) => ({ label: c, value: c, count }));
   const statuses = Object.entries(statusCounts).sort(([, a], [, b]) => b - a).map(([s, count]) => ({ label: s, value: s, count }));
 
   // 3학년용 추가 집계

@@ -1,4 +1,5 @@
 import { getCachedFilteredStudentData, getCachedGraduationYears, MAJOR_SORT_ORDER, getCurrentUserProfile, getCachedRegisteredCompanies } from '@/lib/data';
+import { getCachedCustomPermissionsMap } from '@/lib/permissions';
 import { Users } from 'lucide-react';
 import { StudentsHubClient } from './students-hub-client';
 import { redirect } from 'next/navigation';
@@ -30,7 +31,7 @@ async function StudentsPageContent({
   const params = searchParams;
 
   // 1. 프로필 및 세팅 사전 패칭
-  const [settings, graduationYears, masterCertificates, masterCompanies, userProfile, courseManagersMap, userRankInfo] = await Promise.all([
+  const [settings, graduationYears, masterCertificates, masterCompanies, userProfile, courseManagersMap, userRankInfo, permMap] = await Promise.all([
     getSystemSettings(),
     getCachedGraduationYears(),
     getCachedMasterCertificates(),
@@ -38,6 +39,7 @@ async function StudentsPageContent({
     getCurrentUserProfile(),
     getCourseEmploymentManagersMapAction(),
     getCurrentUserRank(),
+    getCachedCustomPermissionsMap(),
   ]);
 
   if (!userProfile) {
@@ -45,7 +47,14 @@ async function StudentsPageContent({
   }
   if (userProfile.role === 'student') redirect('/student/certification');
 
-  const ay = params.ay ? parseInt(params.ay) : settings.baseYear;
+  const userPerms = permMap[userProfile.id];
+  const hasExplicitPerm = Array.isArray(userPerms) && userPerms.includes('/students');
+  if (Array.isArray(userPerms) && !hasExplicitPerm) {
+    redirect('/dashboard');
+  }
+
+  const parsedAy = params.ay ? parseInt(params.ay, 10) : NaN;
+  const ay = Number.isFinite(parsedAy) && parsedAy > 2000 ? parsedAy : settings.baseYear;
 
   // 담임교사 접속 시 URL 파라미터가 없으면 본인 담당 학년으로 자동 기본값 설정
   let effectiveGradeStr: string = params.grade || '';
@@ -101,7 +110,7 @@ async function StudentsPageContent({
       if (inAssignedCourse) return true;
 
       if (!userProfile.assigned_grade || !teacherGradYear) {
-        return assignedCourseSet.size === 0;
+        return hasExplicitPerm;
       }
       if (selectedYear !== 'enrolled' && selectedYear !== teacherGradYear) {
         return false;
@@ -126,7 +135,7 @@ async function StudentsPageContent({
     }));
 
   const selectedMajor = params.major || 'all';
-  const classes = Array.from(new Set(allStudentData.filter(s => selectedMajor === 'all' || s.major === selectedMajor).map(s => s.class_info).filter(Boolean))).sort().map(c => ({
+  const classes = Array.from(new Set(allStudentData.filter(s => selectedMajor === 'all' || s.major === selectedMajor).map(s => s.class_info).filter(Boolean))).sort((a, b) => a!.localeCompare(b!, 'ko', { numeric: true })).map(c => ({
     label: c || '미지정', value: c || '미지정', count: allStudentData.filter(s => s.class_info === c && (selectedMajor === 'all' || s.major === selectedMajor)).length
   }));
 

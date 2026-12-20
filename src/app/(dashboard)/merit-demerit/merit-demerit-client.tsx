@@ -390,6 +390,19 @@ export function MeritDemeritClient({
       }));
 
       const ws = XLSX.utils.json_to_sheet(dataToExport);
+      ws['!cols'] = [
+        { wch: 7 },  // 순번
+        { wch: 8 },  // 학년
+        { wch: 16 }, // 학과
+        { wch: 8 },  // 반
+        { wch: 8 },  // 번호
+        { wch: 10 }, // 이름
+        { wch: 11 }, // 총 상점
+        { wch: 11 }, // 총 벌점
+        { wch: 14 }, // 누계 점수
+        { wch: 14 }, // 부여 횟수
+        { wch: 48 }, // 최근 부여 내역
+      ];
       const wb = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(wb, ws, `${activeGrade}학년 상벌점대장`);
       

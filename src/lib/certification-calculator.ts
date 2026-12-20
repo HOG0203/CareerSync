@@ -893,13 +893,16 @@ export function calculateStudentFullEvaluation(params: {
       : '해당 없음 (0점)'
   };
 
-  // 5. 현장실습 참여 (최대 5점 캡)
+  // 5. 현장실습 참여 (최대 5점 캡) - 현장실습 이수(5점)는 3학년만 인정
   let fieldScore = 0;
+  const is3rdGrade = currentGrade === 3;
 
-  // DB 현장실습 이력(fieldTrainingRecords 또는 student.field_training_records) 자동 반영
+  // DB 현장실습 이력(fieldTrainingRecords 또는 student.field_training_records) 자동 반영 (3학년 전용)
   // 사용자의 명확한 요구조건:
   // "현장실습 이수(5점)이 DB에서 자동 반영되려면 현장실습 기간이 지나고 채용확정되거나 혹은 복교하지 않고, 현장실습기간을 모두 채운 경우 반영되도록 해야해."
-  const records = params.fieldTrainingRecords || (student as any).field_training_records || [];
+  const records = is3rdGrade
+    ? (params.fieldTrainingRecords || (student as any).field_training_records || [])
+    : [];
   const todayStr = new Intl.DateTimeFormat('fr-CA', { timeZone: 'Asia/Seoul' }).format(new Date());
 
   const qualifyingRecord = Array.isArray(records)
@@ -910,9 +913,11 @@ export function calculateStudentFullEvaluation(params: {
 
   const isFieldCompletedInDb = Boolean(qualifyingRecord);
 
-  const isFieldCompleted = (evalData.employment_details?.field_training !== undefined
-    ? Boolean(evalData.employment_details.field_training.completed)
-    : Boolean(evalData.field_training_completed)) || isFieldCompletedInDb;
+  const isFieldCompleted = is3rdGrade && (
+    (evalData.employment_details?.field_training !== undefined
+      ? Boolean(evalData.employment_details.field_training.completed)
+      : Boolean(evalData.field_training_completed)) || isFieldCompletedInDb
+  );
 
   if (isFieldCompleted) {
     evalData.field_training_completed = true;

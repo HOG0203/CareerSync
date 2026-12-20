@@ -1,5 +1,6 @@
 import { Metadata } from 'next';
 import { getCurrentUserProfile } from '@/lib/data';
+import { checkTeachingSupportPermission } from '@/lib/permissions';
 import { getCachedTimetablePageData } from './actions';
 import { TimetableClient } from './timetable-client';
 import { redirect } from 'next/navigation';
@@ -10,8 +11,11 @@ export const metadata: Metadata = {
 };
 
 export default async function TimetablePage() {
-  const userProfile = await getCurrentUserProfile();
-  if (!userProfile || userProfile.role === 'student') {
+  const [userProfile, hasPermission] = await Promise.all([
+    getCurrentUserProfile(),
+    checkTeachingSupportPermission('/teaching-support/timetable'),
+  ]);
+  if (!userProfile || userProfile.role === 'student' || !hasPermission) {
     redirect('/dashboard');
   }
 

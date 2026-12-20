@@ -1,4 +1,6 @@
+import { redirect } from 'next/navigation';
 import { getAssignedStudentDetails, getFilteredStudentData, getCachedGraduationYears, getCachedClassStructureCombinations, getCurrentUserProfile, getCachedRegisteredCompanies } from '@/lib/data';
+import { getCachedCustomPermissionsMap } from '@/lib/permissions';
 import {
   Card,
   CardContent,
@@ -9,6 +11,8 @@ import {
 import { ClassTable } from './class-table';
 import { ShieldAlert, BookUser, Users } from 'lucide-react';
 import AdminClassSelector from './admin-class-selector';
+import { UniversityStatusToggle } from './university-status-toggle';
+import { getClassManagementUniversityStatusEnabled } from './actions';
 import { getCachedMasterCertificates, getSystemSettings } from '@/app/(dashboard)/admin/settings/actions';
 import { getMajorOrderIndex } from '@/lib/student-utils';
 import { Suspense } from 'react';
@@ -38,16 +42,25 @@ async function ClassManagementPageContent({
   const params = searchParams;
   
   // 1. 기반 공통 데이터 및 학급 구조 1회 동시 병렬 패칭 (서버 메모리 캐시 적용)
-  const [settings, graduationYears, masterCertificates, masterCompanies, userProfile, allCombinations] = await Promise.all([
+  const [settings, graduationYears, masterCertificates, masterCompanies, userProfile, allCombinations, universityStatusEnabled, permMap] = await Promise.all([
     getSystemSettings(),
     getCachedGraduationYears(),
     getCachedMasterCertificates(),
     getCachedRegisteredCompanies(),
     getCurrentUserProfile(),
-    getCachedClassStructureCombinations()
+    getCachedClassStructureCombinations(),
+    getClassManagementUniversityStatusEnabled(),
+    getCachedCustomPermissionsMap(),
   ]);
 
-  if (!userProfile) return null;
+  if (!userProfile || (userProfile.role !== 'admin' && userProfile.role !== 'teacher')) {
+    redirect('/dashboard');
+  }
+
+  const userPerms = permMap[userProfile.id];
+  if (Array.isArray(userPerms) && !userPerms.includes('/class-management')) {
+    redirect('/dashboard');
+  }
 
   const isAdmin = userProfile.role === 'admin';
 
@@ -180,7 +193,7 @@ async function ClassManagementPageContent({
   return (
     <div className="flex flex-col h-auto min-h-full max-h-none overflow-visible lg:h-full lg:min-h-0 lg:overflow-hidden gap-2.5 pb-12 lg:pb-0">
       {/* 상단 타이틀 헤더 */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 shrink-0 px-1">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 shrink-0 px-1">
         <div className="flex flex-col gap-1">
           <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 flex items-center gap-2">
             <BookUser className="h-7 w-7 sm:h-8 sm:w-8 text-blue-600" />
@@ -190,6 +203,9 @@ async function ClassManagementPageContent({
             {isAdmin ? '관리자 권한으로 전교생 학반의 진로희망 및 세부 코스를 조회·수정합니다.' : '담당 학반 학생들의 진로희망, 희망기업, 세부코스 및 연락처를 관리합니다.'}
           </p>
         </div>
+        {isAdmin && (
+          <UniversityStatusToggle initialEnabled={universityStatusEnabled} />
+        )}
       </div>
 
       {isViewable ? (
@@ -203,6 +219,7 @@ async function ClassManagementPageContent({
           targetMajor={targetMajor || ''}
           displayClass={displayClass || ''}
           selectedGrade={selectedGrade}
+          showUniversityStatus={universityStatusEnabled}
           adminClassSelector={
             <AdminClassSelector 
               availableGrades={availableGrades}

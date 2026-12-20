@@ -1094,21 +1094,40 @@ export function EvaluationEditModal({
                   </p>
 
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
-                    {/* 현장실습 완료 */}
-                    <div className="p-3.5 bg-slate-50/80 rounded-xl border border-slate-200 space-y-2.5">
-                      <div className="flex items-center gap-2">
-                        <input 
-                          type="checkbox"
-                          id="ft_completed"
-                          checked={fieldTraining.completed}
-                          onChange={(e) => setFieldTraining(prev => ({ ...prev, completed: e.target.checked }))}
-                          className="h-4 w-4 rounded text-indigo-600 focus:ring-indigo-500"
-                        />
-                        <Label htmlFor="ft_completed" className="text-xs font-bold text-slate-900 cursor-pointer">
-                          현장실습 완료 (5점)
-                        </Label>
+                    {/* 현장실습 완료 (3학년 전용) */}
+                    <div className={cn(
+                      "p-3.5 rounded-xl border space-y-2.5",
+                      evaluation.currentGrade === 3
+                        ? "bg-slate-50/80 border-slate-200"
+                        : "bg-slate-100/70 border-slate-200/70 opacity-75"
+                    )}>
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <input 
+                            type="checkbox"
+                            id="ft_completed"
+                            checked={evaluation.currentGrade === 3 ? fieldTraining.completed : false}
+                            disabled={evaluation.currentGrade !== 3}
+                            onChange={(e) => setFieldTraining(prev => ({ ...prev, completed: e.target.checked }))}
+                            className="h-4 w-4 rounded text-indigo-600 focus:ring-indigo-500 disabled:cursor-not-allowed"
+                          />
+                          <Label
+                            htmlFor="ft_completed"
+                            className={cn(
+                              "text-xs font-bold",
+                              evaluation.currentGrade === 3 ? "text-slate-900 cursor-pointer" : "text-slate-500 cursor-not-allowed"
+                            )}
+                          >
+                            현장실습 완료 (5점)
+                          </Label>
+                        </div>
+                        {evaluation.currentGrade !== 3 && (
+                          <span className="text-[10px] font-bold text-amber-700 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded">
+                            3학년 전용
+                          </span>
+                        )}
                       </div>
-                      {fieldTraining.completed && (
+                      {evaluation.currentGrade === 3 && fieldTraining.completed && (
                         <div className="space-y-1.5 pt-1">
                           <Input 
                             placeholder="실습기업명 (예: (주)한국OSG)"
