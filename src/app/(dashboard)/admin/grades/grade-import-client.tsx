@@ -433,17 +433,28 @@ export function GradeImportClient({ onSuccess }: { onSuccess?: () => void }) {
           });
 
           // 5) 최종 파싱 레코드 빌드
+          const isArtsPeSubject = (name: string) =>
+            /체육|스포츠|운동과\s*건강|음악|미술/.test(name.replace(/\s+/g, ' ').trim());
+
           studentEntries.forEach(st => {
             subjectCols.forEach(sc => {
               const score = st.scoresBySubject[sc.subjectName];
               if (score === undefined) return;
 
-              // 성취도 산출 (A: >=90, B: >=80, C: >=70, D: >=60, E: <60)
+              // 성취도 산출
+              // - 예체능(체육·음악·미술): 3단계 (A: >=80, B: >=60, C: <60)
+              // - 일반·전문교과: 5단계 (A: >=90, B: >=80, C: >=70, D: >=60, E: <60)
               let achievement = 'E';
-              if (score >= 90) achievement = 'A';
-              else if (score >= 80) achievement = 'B';
-              else if (score >= 70) achievement = 'C';
-              else if (score >= 60) achievement = 'D';
+              if (isArtsPeSubject(sc.subjectName)) {
+                if (score >= 80) achievement = 'A';
+                else if (score >= 60) achievement = 'B';
+                else achievement = 'C';
+              } else {
+                if (score >= 90) achievement = 'A';
+                else if (score >= 80) achievement = 'B';
+                else if (score >= 70) achievement = 'C';
+                else if (score >= 60) achievement = 'D';
+              }
 
               const sStats = subjectStatsMap[sc.subjectName];
 
