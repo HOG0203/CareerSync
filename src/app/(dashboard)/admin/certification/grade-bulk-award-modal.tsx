@@ -110,11 +110,17 @@ export function GradeBulkAwardModal({
           rewardType: 'prize',
           academicYear,
           gradeNum: grade,
+          remarks: remarks.trim() || undefined,
         });
         if (prizeRes.success) {
           prizeSuccessCount = prizeRes.count;
         } else {
-          console.error('Prize bulk award failed:', prizeRes.error);
+          toast({
+            title: '상품 일괄 확정 실패',
+            description: prizeRes.error || '상품 일괄 확정 처리 중 오류가 발생했습니다.',
+            variant: 'destructive',
+          });
+          return;
         }
       }
 
@@ -125,11 +131,17 @@ export function GradeBulkAwardModal({
           rewardType: 'certificate_award',
           academicYear,
           gradeNum: grade,
+          remarks: remarks.trim() || undefined,
         });
         if (certRes.success) {
           certSuccessCount = certRes.count;
         } else {
-          console.error('Cert award bulk failed:', certRes.error);
+          toast({
+            title: '인증상 일괄 확정 실패',
+            description: certRes.error || '인증상 일괄 확정 처리 중 오류가 발생했습니다.',
+            variant: 'destructive',
+          });
+          return;
         }
       }
 

@@ -876,9 +876,8 @@ export function CertificationSummaryClient({
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end" className="w-56 p-1 rounded-xl shadow-lg border border-slate-200">
                       <DropdownMenuItem
-                        onSelect={(e) => {
-                          e.preventDefault();
-                          setIsCareerCourseBulkModalOpen(true);
+                        onSelect={() => {
+                          setTimeout(() => setIsCareerCourseBulkModalOpen(true), 0);
                         }}
                         className="text-xs font-bold py-2 cursor-pointer gap-2 text-indigo-700 hover:text-indigo-800"
                       >
@@ -886,9 +885,8 @@ export function CertificationSummaryClient({
                         <span>💼 취업진로코스 일괄 확정</span>
                       </DropdownMenuItem>
                       <DropdownMenuItem
-                        onSelect={(e) => {
-                          e.preventDefault();
-                          setIsGradeBulkModalOpen(true);
+                        onSelect={() => {
+                          setTimeout(() => setIsGradeBulkModalOpen(true), 0);
                         }}
                         className="text-xs font-bold py-2 cursor-pointer gap-2 text-amber-700 hover:text-amber-800"
                       >
@@ -914,8 +912,7 @@ export function CertificationSummaryClient({
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end" className="w-60 p-1 rounded-xl shadow-lg border border-slate-200">
                       <DropdownMenuItem
-                        onSelect={(e) => {
-                          e.preventDefault();
+                        onSelect={() => {
                           handleExportExcel();
                         }}
                         className="text-xs font-semibold py-2 cursor-pointer gap-2"
@@ -924,9 +921,8 @@ export function CertificationSummaryClient({
                         <span>종합 평가 결과 엑셀 다운로드</span>
                       </DropdownMenuItem>
                       <DropdownMenuItem
-                        onSelect={(e) => {
-                          e.preventDefault();
-                          setIsRewardLedgerModalOpen(true);
+                        onSelect={() => {
+                          setTimeout(() => setIsRewardLedgerModalOpen(true), 0);
                         }}
                         className="text-xs font-semibold py-2 cursor-pointer gap-2"
                       >
@@ -935,9 +931,8 @@ export function CertificationSummaryClient({
                       </DropdownMenuItem>
                       <DropdownMenuSeparator />
                       <DropdownMenuItem
-                        onSelect={(e) => {
-                          e.preventDefault();
-                          setIsRetroExcelModalOpen(true);
+                        onSelect={() => {
+                          setTimeout(() => setIsRetroExcelModalOpen(true), 0);
                         }}
                         className="text-xs font-semibold py-2 cursor-pointer gap-2 text-rose-700 hover:text-rose-800"
                       >

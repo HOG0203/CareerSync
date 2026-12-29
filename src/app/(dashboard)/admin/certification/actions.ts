@@ -289,17 +289,21 @@ export async function getAllStudentRewards(): Promise<Record<string, StudentRewa
   try {
     const supabase = createAdminClient();
 
+    const map: Record<string, StudentRewardRecord[]> = {};
+    const seenIds = new Set<string>();
+
     // 1순위: student_cert_rewards 전용 RDB 테이블 조회 (테이블 부재 확인 시 불필요한 실패 쿼리 스킵)
     if (isStudentCertRewardsTableAvailable !== false) {
       const { data: rows, error: tableErr } = await supabase
         .from('student_cert_rewards')
         .select('*')
-        .order('created_at', { ascending: false });
+        .order('created_at', { ascending: false })
+        .range(0, 5000);
 
       if (!tableErr && rows) {
         isStudentCertRewardsTableAvailable = true;
-        const map: Record<string, StudentRewardRecord[]> = {};
         for (const r of rows) {
+          seenIds.add(r.id);
           const item: StudentRewardRecord = {
             id: r.id,
             studentId: r.student_id,
@@ -319,24 +323,23 @@ export async function getAllStudentRewards(): Promise<Record<string, StudentRewa
           if (!map[r.student_id]) map[r.student_id] = [];
           map[r.student_id].push(item);
         }
-        rewardsMemoryCache = { data: map, timestamp: now };
-        return map;
       } else if (tableErr) {
         // 테이블이 존재하지 않는 경우 플래그 기억
         isStudentCertRewardsTableAvailable = false;
       }
     }
 
-    // 2순위 (폴백): system_settings 조회
+    // 2순위 (폴백 및 기존 폴백 저장분 병합): system_settings 조회
     const { data: settingRow } = await supabase
       .from('system_settings')
       .select('value')
       .eq('key', REWARD_SETTINGS_KEY)
       .maybeSingle();
 
-    const list: any[] = settingRow?.value || [];
-    const map: Record<string, StudentRewardRecord[]> = {};
+    const list: any[] = Array.isArray(settingRow?.value) ? settingRow.value : [];
     for (const r of list) {
+      if (r?.id && seenIds.has(r.id)) continue;
+      if (r?.id) seenIds.add(r.id);
       const item: StudentRewardRecord = {
         id: r.id,
         studentId: r.student_id,
@@ -2742,6 +2745,7 @@ export async function bulkAwardItemsAction(params: {
   academicYear: number;
   semester?: number;
   gradeNum?: number;
+  remarks?: string;
 }): Promise<{ success: boolean; count: number; skippedCount: number; error?: string }> {
   try {
     const profile = await getCurrentUserProfile();
@@ -2754,23 +2758,43 @@ export async function bulkAwardItemsAction(params: {
     }
 
     const supabase = createAdminClient();
-    const { data: students, error: stuErr } = await supabase
-      .from('students')
-      .select('id, student_name, student_number, major, class_info, graduation_year, certificates, career_course, student_employments (business_type, company), field_training_records (*)')
-      .in('id', params.studentIds);
-
-    if (stuErr || !students || students.length === 0) {
-      return { success: false, count: 0, skippedCount: 0, error: '학생 정보를 불러오지 못했습니다.' };
+    const ID_CHUNK_SIZE = 80;
+    const idChunks: string[][] = [];
+    for (let i = 0; i < params.studentIds.length; i += ID_CHUNK_SIZE) {
+      idChunks.push(params.studentIds.slice(i, i + ID_CHUNK_SIZE));
     }
 
-    const allRewards = await getAllStudentRewards();
-    const evalStore = await getEvaluationsStore();
-    const prizeConfig = await getCachedCertificationPrizeConfig();
+    const studentChunkResults = await Promise.all(
+      idChunks.map((chunk) =>
+        supabase
+          .from('students')
+          .select('id, student_name, student_number, major, class_info, graduation_year, certificates, career_course, student_employments (business_type, company), field_training_records (*)')
+          .in('id', chunk)
+      )
+    );
 
-    const { data: attendanceData } = await supabase
-      .from('student_attendance')
-      .select('*')
-      .in('student_id', params.studentIds);
+    const firstStuErr = studentChunkResults.find((r) => r.error)?.error;
+    const students = studentChunkResults.flatMap((r) => r.data || []);
+
+    if (firstStuErr || students.length === 0) {
+      return { success: false, count: 0, skippedCount: 0, error: firstStuErr?.message || '학생 정보를 불러오지 못했습니다.' };
+    }
+
+    const [allRewards, evalStore, prizeConfig, attendanceChunkResults] = await Promise.all([
+      getAllStudentRewards(),
+      getEvaluationsStore(),
+      getCachedCertificationPrizeConfig(),
+      Promise.all(
+        idChunks.map((chunk) =>
+          supabase
+            .from('student_attendance')
+            .select('*')
+            .in('student_id', chunk)
+        )
+      ),
+    ]);
+
+    const attendanceData = attendanceChunkResults.flatMap((r) => r.data || []);
 
     const attMap: Record<string, any[]> = {};
     (attendanceData || []).forEach(r => {
@@ -2836,19 +2860,26 @@ export async function bulkAwardItemsAction(params: {
         }
       };
 
+      const effectiveSemester =
+        params.semester === 1 || params.semester === 2
+          ? params.semester
+          : new Date().getMonth() + 1 >= 3 && new Date().getMonth() + 1 <= 8
+            ? 1
+            : 2;
+
       payloadsToInsert.push({
         id: crypto.randomUUID(),
         student_id: student.id,
         reward_type: params.rewardType,
         academic_year: params.academicYear,
-        semester: params.semester,
+        semester: effectiveSemester,
         certified_score: fullEval.totalScore,
         certified_rank: fullEval.rank,
         item_name: itemName,
         status: 'awarded',
         awarded_date: todayStr,
         awarded_by: profile.full_name || profile.username || '교사',
-        remarks: isUpgrade ? '승급 지급' : '',
+        remarks: params.remarks?.trim() || (isUpgrade ? '승급 지급' : ''),
         snapshot_data: snapshotData,
         created_at: nowIso,
         updated_at: nowIso,
@@ -2872,13 +2903,16 @@ export async function bulkAwardItemsAction(params: {
       if (insertErr) {
         console.warn('Fallback to system_settings for bulk insert:', insertErr);
         const { data: settingRow } = await supabase.from('system_settings').select('value').eq('key', REWARD_SETTINGS_KEY).maybeSingle();
-        const currentList: any[] = settingRow?.value || [];
+        const currentList: any[] = Array.isArray(settingRow?.value) ? [...settingRow.value] : [];
         currentList.push(...payloadsToInsert);
-        await supabase.from('system_settings').upsert({
+        const { error: fallbackErr } = await supabase.from('system_settings').upsert({
           key: REWARD_SETTINGS_KEY,
           value: currentList,
           updated_at: nowIso
         }, { onConflict: 'key' });
+        if (fallbackErr) {
+          return { success: false, count: 0, skippedCount: 0, error: `포상 저장 실패: ${fallbackErr.message}` };
+        }
       }
     }
 
