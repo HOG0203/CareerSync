@@ -291,6 +291,10 @@ export async function getAllStudentRewards(): Promise<Record<string, StudentRewa
 
     const map: Record<string, StudentRewardRecord[]> = {};
     const seenIds = new Set<string>();
+    const seenSemanticKeys = new Set<string>();
+
+    const makeSemanticKey = (r: any) =>
+      `${r.student_id}|${r.reward_type}|${r.academic_year}|${r.certified_rank || ''}|${r.item_name || ''}|${r.status || 'awarded'}`;
 
     // 1순위: student_cert_rewards 전용 RDB 테이블 조회 (테이블 부재 확인 시 불필요한 실패 쿼리 스킵)
     if (isStudentCertRewardsTableAvailable !== false) {
@@ -303,7 +307,10 @@ export async function getAllStudentRewards(): Promise<Record<string, StudentRewa
       if (!tableErr && rows) {
         isStudentCertRewardsTableAvailable = true;
         for (const r of rows) {
+          const semKey = makeSemanticKey(r);
+          if (seenIds.has(r.id) || (r.status !== 'cancelled' && seenSemanticKeys.has(semKey))) continue;
           seenIds.add(r.id);
+          if (r.status !== 'cancelled') seenSemanticKeys.add(semKey);
           const item: StudentRewardRecord = {
             id: r.id,
             studentId: r.student_id,
@@ -338,8 +345,10 @@ export async function getAllStudentRewards(): Promise<Record<string, StudentRewa
 
     const list: any[] = Array.isArray(settingRow?.value) ? settingRow.value : [];
     for (const r of list) {
-      if (r?.id && seenIds.has(r.id)) continue;
+      const semKey = makeSemanticKey(r);
+      if ((r?.id && seenIds.has(r.id)) || (r?.status !== 'cancelled' && seenSemanticKeys.has(semKey))) continue;
       if (r?.id) seenIds.add(r.id);
+      if (r?.status !== 'cancelled') seenSemanticKeys.add(semKey);
       const item: StudentRewardRecord = {
         id: r.id,
         studentId: r.student_id,
