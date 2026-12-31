@@ -341,3 +341,95 @@ export async function deleteAllStudentScores() {
     return { error: error.message };
   }
 }
+
+/**
+ * 재업로드 없이 기존 DB의 예체능(체육·음악·미술) 과목 성취도를 3단계(>=80 A, >=60 B, <60 C)로 일괄 보정
+ * (공식 석차등급이 기입된 세로형 NEIS 데이터는 건드리지 않고 rank_grade가 없는 일람표 성적만 보정)
+ */
+export async function recalculateArtsPeAchievementsAction(): Promise<{
+  success: boolean;
+  updatedCount?: number;
+  scannedCount?: number;
+  error?: string;
+}> {
+  const profile = await getCurrentUserProfile();
+  if (!profile || profile.role !== 'admin') {
+    return { success: false, error: '관리자만 예체능 성취도를 재계산할 수 있습니다.' };
+  }
+
+  const supabase = await createClient();
+  const isArtsPeSubject = (name: string) =>
+    /체육|스포츠|운동과\s*건강|음악|미술/.test(String(name || '').replace(/\s+/g, ' ').trim());
+
+  try {
+    const allRows: any[] = [];
+    const PAGE_SIZE = 1000;
+    let from = 0;
+
+    while (true) {
+      const { data, error } = await supabase
+        .from('student_scores')
+        .select('id, subject, score, achievement, rank_grade')
+        .not('score', 'is', null)
+        .is('rank_grade', null)
+        .range(from, from + PAGE_SIZE - 1);
+
+      if (error) {
+        return { success: false, error: `성적 조회 실패: ${error.message}` };
+      }
+      if (!data || data.length === 0) break;
+      allRows.push(...data);
+      if (data.length < PAGE_SIZE) break;
+      from += PAGE_SIZE;
+    }
+
+    const updates: { id: string; achievement: string }[] = [];
+    for (const row of allRows) {
+      if (!isArtsPeSubject(row.subject)) continue;
+      const numericScore = Number(row.score);
+      if (Number.isNaN(numericScore)) continue;
+
+      const expected = numericScore >= 80 ? 'A' : numericScore >= 60 ? 'B' : 'C';
+      if ((row.achievement || '').trim() !== expected) {
+        updates.push({ id: row.id, achievement: expected });
+      }
+    }
+
+    const BATCH_SIZE = 25;
+    for (let i = 0; i < updates.length; i += BATCH_SIZE) {
+      const batch = updates.slice(i, i + BATCH_SIZE);
+      const results = await Promise.all(
+        batch.map((item) =>
+          supabase
+            .from('student_scores')
+            .update({ achievement: item.achievement })
+            .eq('id', item.id)
+        )
+      );
+      const failed = results.find((r) => r.error)?.error;
+      if (failed) {
+        return { success: false, error: `성취도 보정 중 오류: ${failed.message}` };
+      }
+    }
+
+    const { revalidateTag } = await import('next/cache');
+    const { clearYearlyRankingsCache } = await import('@/lib/data');
+    const { clearCertificationSummaryCache } = await import('@/app/(dashboard)/admin/certification/actions');
+
+    revalidateTag('student_scores');
+    revalidateTag('cert-eval');
+    clearYearlyRankingsCache();
+    await clearCertificationSummaryCache();
+    revalidatePath('/admin/grades');
+    revalidatePath('/admin/certification/grades');
+    revalidatePath('/admin/certification');
+
+    return {
+      success: true,
+      updatedCount: updates.length,
+      scannedCount: allRows.length,
+    };
+  } catch (err: any) {
+    return { success: false, error: err?.message || '재계산 중 오류가 발생했습니다.' };
+  }
+}

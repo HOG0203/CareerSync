@@ -16,6 +16,8 @@ import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { MAJOR_SORT_ORDER } from '@/lib/types';
 import { getStudentScoresById } from '@/app/students/actions';
+import { recalculateArtsPeAchievementsAction } from '@/app/(dashboard)/admin/grades/actions';
+import { useToast } from '@/hooks/use-toast';
 
 import { 
   Dialog,
@@ -71,6 +73,8 @@ export function GradeSummaryClient({
     [currentGrade]: initialSummaries,
   });
   const [isLoadingGrade, setIsLoadingGrade] = React.useState<boolean>(false);
+  const [isRecalculatingArtsPe, setIsRecalculatingArtsPe] = React.useState<boolean>(false);
+  const { toast } = useToast();
 
   // 서버로부터 initialSummaries가 갱신될 때 상태 동기화
   React.useEffect(() => {
@@ -90,6 +94,37 @@ export function GradeSummaryClient({
       console.error('Failed to refresh grade summary:', err);
     } finally {
       setIsLoadingGrade(false);
+    }
+  };
+
+  const handleRecalculateArtsPe = async () => {
+    setIsRecalculatingArtsPe(true);
+    try {
+      const res = await recalculateArtsPeAchievementsAction();
+      if (!res.success) {
+        toast({
+          variant: 'destructive',
+          title: '예체능 성취도 재계산 실패',
+          description: res.error || '오류가 발생했습니다.',
+        });
+        return;
+      }
+      toast({
+        title: '예체능 성취도 재계산 완료',
+        description:
+          (res.updatedCount || 0) > 0
+            ? `총 ${res.updatedCount}건의 예체능 성취도가 3단계(A/B/C) 기준으로 보정되었습니다.`
+            : '이미 모든 예체능 성취도가 최신 기준(A/B/C)으로 반영되어 있습니다.',
+      });
+      await refreshAllGrades(activeGrade);
+    } catch (err: any) {
+      toast({
+        variant: 'destructive',
+        title: '예체능 성취도 재계산 오류',
+        description: err?.message || '처리 중 오류가 발생했습니다.',
+      });
+    } finally {
+      setIsRecalculatingArtsPe(false);
     }
   };
 
@@ -248,15 +283,32 @@ export function GradeSummaryClient({
         </div>
                 <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 ml-2">
           {isAdmin && (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setIsWeightsModalOpen(true)}
-              className="border-indigo-200 text-indigo-700 bg-indigo-50/50 hover:bg-indigo-100 font-bold gap-1.5 h-8 sm:h-9 text-xs shadow-2xs px-2.5 sm:px-3 whitespace-nowrap"
-            >
-              <Settings className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-indigo-600 shrink-0" />
-              <span>성취도 배점 설정</span>
-            </Button>
+            <>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={isRecalculatingArtsPe}
+                onClick={handleRecalculateArtsPe}
+                title="기존에 업로드된 체육·음악·미술 성적의 성취도를 3단계(80↑ A, 60↑ B, 60↓ C)로 재계산합니다"
+                className="border-emerald-200 text-emerald-700 bg-emerald-50/50 hover:bg-emerald-100 font-bold gap-1.5 h-8 sm:h-9 text-xs shadow-2xs px-2.5 sm:px-3 whitespace-nowrap"
+              >
+                {isRecalculatingArtsPe ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
+                ) : (
+                  <RotateCw className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+                )}
+                <span>예체능 성취도 보정</span>
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setIsWeightsModalOpen(true)}
+                className="border-indigo-200 text-indigo-700 bg-indigo-50/50 hover:bg-indigo-100 font-bold gap-1.5 h-8 sm:h-9 text-xs shadow-2xs px-2.5 sm:px-3 whitespace-nowrap"
+              >
+                <Settings className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-indigo-600 shrink-0" />
+                <span>성취도 배점 설정</span>
+              </Button>
+            </>
           )}
           {(isAdmin || userProfile?.role === 'teacher') && (
             <GradeImportModal onSuccess={() => refreshAllGrades(activeGrade)} />
